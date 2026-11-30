@@ -704,6 +704,21 @@ commands! {
         host.jobs.queue(job).map_err(ApiError::from)
     };
     Admin blocking admin_list_users() |host, scope| admin::accounts(&host);
+    // The disks' health and the backups (disks.rs): the admin page's Disks, and the apps' banner for admins
+    Viewer blocking server_health() |host, scope| {
+        Ok::<_, String>(if scope.admin() { serde_json::to_value(crate::disks::last()).map_err(|e| e.to_string())? } else { serde_json::Value::Null })
+    };
+    Admin blocking admin_disks() |host, scope| Ok::<_, String>(crate::disks::check_now(&host));
+    Admin blocking start_usb_backup() |host, scope| crate::disks::usb_backup_now(host.clone());
+    Admin blocking admin_get_email() |host, scope| Ok::<_, String>(crate::mail::view(&host.data_dir()));
+    // `password`: None keeps the saved one
+    Admin blocking admin_save_email(settings: crate::mail::MailSettings, password: Option<String>) |host, scope|
+        crate::mail::save(&host.data_dir(), settings, password);
+    Admin blocking admin_test_email() |host, scope| {
+        let settings = crate::mail::load(&host.data_dir()).filter(|s| s.ready()).ok_or("Fill in the mail server, the sender and the address to send to first")?;
+        crate::mail::send(&settings, "Lumina: a test", "Warnings about the server's disks and backups will come like this.
+")
+    };
     // Libraries and settings (the server saves them in server-settings.json in its data folder)
     Admin blocking admin_get_settings() |host, scope| admin_settings::settings_view(&host);
     Admin blocking admin_add_library(folder: String) |host, scope| admin_settings::add_library(&host, &folder);

@@ -25,6 +25,7 @@ import PhoneViewer from "./PhoneViewer";
 import { applyFaces } from "./faces";
 import { useScreens, type Scope, type Tab } from "./navigation";
 import luminaMark from "../../assets/lumina-mark.svg";
+import HealthBanner from "../admin/HealthBanner";
 
 const TABS: { id: Tab; label: string; icon: typeof Images }[] = [
   { id: "photos", label: "Photos", icon: Images },
@@ -200,6 +201,8 @@ export default function PhoneApp() {
 
   return (
     <Shell>
+      {/* For admins: a server's disks or backups need attention (the admin page is on a computer) */}
+      <HealthBanner canOpenAdmin={false} />
       <header
         className="shrink-0 bg-panel/95 border-b border-zinc-800/80 px-2"
         style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.25rem)" }}

@@ -3,7 +3,7 @@
 # scripts/linux/upgrade-server.sh (no Rust or Node on the server needed).
 #
 #   lumina-server-<version>-linux-x86_64.tar.gz          bin/ (lumina-server, libonnxruntime*.so, lumina-tray,
-#                                                        upgrade-server.sh), web/
+#                                                        upgrade-server.sh, setup/), web/
 #   lumina-server-<version>-linux-x86_64.tar.gz.sha256   its SHA-256, checked before anything is installed
 #
 # Built on Ubuntu 24.04 like the Docker image: the CUDA build of ONNX Runtime needs its glibc or newer (Arch and
@@ -81,6 +81,9 @@ jobs:
           # The build has ONNX Runtime's libraries as links into ort's download cache: the files themselves
           for lib in src-tauri/target/release/libonnxruntime*.so*; do cp -L "$lib" "$dir/bin/"; done
           cp scripts/linux/upgrade-server.sh "$dir/bin/"
+          # Run with sudo on the server once: the disks' health report and smartd, the cloud backup
+          mkdir -p "$dir/bin/setup"
+          cp server/disk-health/*.sh server/backup/*.sh "$dir/bin/setup/"
           cp -r dist "$dir/web"
           echo "$version" > "$dir/VERSION"
           out="$RUNNER_TEMP/out"; mkdir -p "$out"

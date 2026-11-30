@@ -1727,3 +1727,56 @@ async fn a_restart_keeps_what_clients_have() {
     let (status, again, _, _) = ask(restarted(), Some(now.clone())).await;
     assert_eq!((status, again), (StatusCode::NOT_MODIFIED, now));
 }
+
+#[tokio::test]
+async fn two_libraries_moved_into_one_folder_keep_their_values_roles_and_settings() {
+    let s = server("move_library");
+    let (anna, bob, holiday) = two_libraries(&s);
+    let mut conn = db::open_global_db(&*s.host).unwrap();
+    conn.execute("UPDATE photos SET rating = 4 WHERE hash = 'a1'", []).unwrap();
+    std::fs::write(
+        s.dir.join(crate::settings::FILE),
+        json!({ "upload_library": anna, "libraries": [anna, bob] }).to_string(),
+    )
+    .unwrap();
+    let joined = s.dir.join("Joined");
+    std::fs::create_dir_all(&joined).unwrap();
+    let joined_str = joined.to_string_lossy().to_string();
+
+    // Anna's file isn't copied yet: refused, nothing changed
+    for h in ["b1", "b2"] {
+        std::fs::copy(PathBuf::from(&bob).join(format!("{h}.jpg")), joined.join(format!("{h}.jpg"))).unwrap();
+    }
+    let refused = crate::move_library::move_library(&mut conn, &s.dir, &anna, &joined_str).unwrap_err();
+    assert!(refused.contains("1 of the library's files"), "{refused}");
+    assert_eq!(lumina_core::libraries::list(&conn).unwrap().len(), 2);
+
+    std::fs::copy(PathBuf::from(&anna).join("a1.jpg"), joined.join("a1.jpg")).unwrap();
+    let first = crate::move_library::move_library(&mut conn, &s.dir, &bob, &joined_str).unwrap();
+    assert_eq!((first.photos, first.merged), (2, false));
+    let second = crate::move_library::move_library(&mut conn, &s.dir, &anna, &joined_str).unwrap();
+    assert_eq!((second.photos, second.merged), (1, true));
+
+    let libs = lumina_core::libraries::list(&conn).unwrap();
+    assert_eq!(libs.len(), 1);
+    assert_eq!((libs[0].root.as_str(), libs[0].photos), (joined_str.as_str(), 3));
+    let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(one("SELECT rating FROM photos WHERE hash = 'a1'"), 4);
+    assert_eq!(one("SELECT COUNT(*) FROM photo_people"), 4);
+    assert_eq!(one(&format!("SELECT COUNT(*) FROM album_photos WHERE album_id = {holiday}")), 1);
+    assert_eq!(one("SELECT COUNT(*) FROM photo_faces WHERE hash = 'b2'"), 1);
+    // mia was an editor of Anna's library and a guest elsewhere: an editor of the joined one
+    let mia_role: String = conn
+        .query_row(
+            "SELECT r.role FROM library_roles r JOIN users u ON u.id = r.user_id WHERE u.name = 'mia' AND r.library_id = ?1",
+            [libs[0].id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mia_role, "editor");
+    assert_eq!(one("SELECT COUNT(*) FROM library_roles"), 1);
+    // Uploads look for their library by root
+    let saved = crate::settings::load_saved(&s.dir);
+    assert_eq!(saved.upload_library.as_deref(), Some(joined_str.as_str()));
+    assert_eq!(saved.libraries, Some(vec![joined_str.clone()]));
+}

@@ -78,6 +78,7 @@ import ConfirmDialog from "./components/modals/ConfirmDialog";
 import ShareAlbumDialog from "./components/modals/ShareAlbumDialog";
 import FollowAlbumDialog, { type FollowTarget } from "./components/modals/FollowAlbumDialog";
 import AdminPage from "./components/admin/AdminPage";
+import HealthBanner from "./components/admin/HealthBanner";
 import { useConfirmRequest } from "./confirm";
 import { useAccess } from "./components/auth/ServerGate";
 import { plural } from "./utils/plural";
@@ -1290,6 +1291,7 @@ export default function App() {
         }}
       />
       <AdminPage isOpen={isAdminOpen} server={adminServer} onClose={() => setIsAdminOpen(false)} />
+      {!isAdminOpen && <HealthBanner />}
 
       <RestoreModal
         target={lib.restoreTarget}

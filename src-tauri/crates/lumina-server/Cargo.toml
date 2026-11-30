@@ -29,6 +29,8 @@ flate2 = "1"
 brotli = "8"
 # The cookie's Max-Age (the cookie crate uses time's Duration)
 time = "0.3"
+# Warning emails about the disks (disks.rs), over rustls like the rest
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
 zip = { version = "9", default-features = false, features = ["deflate"] }

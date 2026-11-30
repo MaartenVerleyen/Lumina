@@ -176,6 +176,8 @@ from_source() {
     [[ -e $lib ]] && cp -L "$lib" "$b/bin/"
   done
   cp scripts/linux/upgrade-server.sh "$b/bin/"
+  mkdir -p "$b/bin/setup"
+  cp server/disk-health/*.sh server/backup/*.sh "$b/bin/setup/"
   cp -r dist "$b/web"
 }
 
@@ -237,6 +239,11 @@ for lib in "$b"/bin/libonnxruntime*.so*; do
   [[ -e $lib ]] && cp -f "$lib" "$DEST/bin/"
 done
 [[ -f $b/bin/upgrade-server.sh ]] && install -m 755 "$b/bin/upgrade-server.sh" "$DEST/bin/upgrade-server.sh"
+# The scripts run once with sudo (the disks' health, the cloud backup): server/README.md
+if [[ -d $b/bin/setup ]]; then
+  mkdir -p "$DEST/bin/setup"
+  install -m 755 "$b"/bin/setup/*.sh "$DEST/bin/setup/"
+fi
 echo "$NEW_VERSION" > "$DEST/VERSION"
 rm -rf "$DEST/web.prev"
 mv "$DEST/web" "$DEST/web.prev"

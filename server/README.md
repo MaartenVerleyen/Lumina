@@ -183,3 +183,55 @@ echo "$USER ALL=(root) NOPASSWD: /usr/bin/systemctl start lumina-server, /usr/bi
 `LUMINA_HOME`, `LUMINA_SERVICE`, `LUMINA_REPO`, `LUMINA_SRC` and `LUMINA_RESTART` point it at another install,
 service, GitHub repository, checkout or restart command (for instance `systemctl --user restart lumina-server`
 for a user service).
+
+### A library moved to another disk
+
+Copy the files first, with the server running (`rsync -a OLD/ NEW/`), and check the copy (a second
+`rsync -a --checksum --dry-run --itemize-changes OLD/ NEW/` must list nothing). Then, with the server stopped:
+
+```bash
+sudo systemctl stop lumina-server
+sqlite3 /srv/lumina/data/library.db ".backup '/srv/lumina/backups/library-before-move.db'"
+/srv/lumina/bin/lumina-server --config /srv/lumina/lumina-server.toml move-library OLD NEW
+# libraries = [...] in lumina-server.toml: NEW in place of OLD
+sudo systemctl start lumina-server
+```
+
+`move-library` refuses when a file of the library isn't under NEW at the same place, and changes nothing then.
+Every photo keeps its ratings, tags, people, albums and captions; thumbnails, faces and the smart search index
+aren't made again. When NEW is a library already (two libraries joined into one folder), the photos join it, and
+each user keeps the higher of their roles on the two (it prints them). The admin page's saved settings follow
+(the upload library). Apps ask for the library's list once in full.
+
+### Disks and backups
+
+The admin page's **Disks and backups** shows each disk's health, the free space, the backups, and what the
+checks found; admins see a bar in the apps when something needs attention, the tray turns amber or red, and an
+email goes out when the admin page has a mail server (Gmail: smtp.gmail.com, STARTTLS, an app password).
+
+The disks' SMART readings need root. Once, with sudo (the scripts come with each upgrade, in `bin/setup/`):
+
+```bash
+sudo pacman -S --needed smartmontools rsync restic
+sudo bash /srv/lumina/bin/setup/setup-disk-health.sh --data-dir /srv/lumina/data --user "$USER" \
+     --library-disk /mnt/data [--usb-uuid UUID --usb-mount /mnt/backup]
+```
+
+It sets up `lumina-disk-health.timer` (the readings every hour, into `data/disk-health/`), smartd with a short
+self-test every night and a long one every Sunday, the service's need for the library disk (it doesn't start
+without it), and, with `--usb-uuid`, a USB backup disk that is mounted only while it's used. Settings in
+`lumina-server.toml`:
+
+```toml
+database_backups = "/mnt/data/lumina-backups"   # a .luminabackup of the database every night, 14 kept
+
+[backup_disk]                                    # plugged in now and then; Back up now on the admin page
+mount = "/mnt/backup"
+uuid = "1234ABCD"                                # lsblk -f
+```
+
+Back up now copies the libraries and the database copies to the USB disk, only what's new, and never deletes
+anything there. The **cloud copy** (restic, for instance to Backblaze B2) runs every night at 05:00 after
+`setup-cloud-backup.sh`; its env file holds the repository and the keys (see the script). Keep the restic password
+somewhere else too: without it the copy can't be read. Restore from it with
+`restic restore latest --target /somewhere`.

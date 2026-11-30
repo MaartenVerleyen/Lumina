@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Activity, ArrowUp, Folder, FolderPlus, HardDrive, Library, Loader2, RotateCcw, Server, SlidersHorizontal, Upload, Users, X } from "lucide-react";
+import { Activity, ArrowUp, Folder, FolderPlus, HardDrive, HeartPulse, Library, Loader2, RotateCcw, Server, SlidersHorizontal, Upload, Users, X } from "lucide-react";
 import { call, callServer, serverAuth, subscribe, uploadBackup, type Role } from "../../api";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { confirmDialog } from "../../confirm";
 import { formatBytes } from "../../utils/photoHelpers";
 import { useAccount } from "../auth/ServerGate";
+import DisksSection from "./DisksSection";
+import { takeAdminSection } from "./adminSection";
 
 // The server's admin page (admins only): what the server is doing and has still to do, its libraries and
 // settings, the accounts with their roles per library, and restoring a backup. The web client shows it for its
@@ -83,7 +85,7 @@ interface Manifest {
   roots: { path: string; photos: number }[];
 }
 
-type Section = "server" | "libraries" | "settings" | "people" | "restore";
+type Section = "server" | "disks" | "libraries" | "settings" | "people" | "restore";
 const ROLES: Role[] = ["guest", "viewer", "uploader", "editor", "admin"];
 const LIBRARY_ROLES: Role[] = ["guest", "viewer", "uploader", "editor"];
 
@@ -120,10 +122,16 @@ const input = "bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-
 export default function AdminPage({ isOpen, onClose, server = null }: { isOpen: boolean; onClose: () => void; server?: string | null }) {
   const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
   const [section, setSection] = useState<Section>("server");
+  // The health banner's Details opens it at Disks
+  useEffect(() => {
+    const wanted = isOpen ? takeAdminSection() : null;
+    if (wanted) setSection(wanted as Section);
+  }, [isOpen]);
   if (!isOpen) return null;
   adminServer = server;
   const sections: { id: Section; label: string; icon: typeof Server }[] = [
     { id: "server", label: "Server", icon: Activity },
+    { id: "disks", label: "Disks and backups", icon: HeartPulse },
     { id: "libraries", label: "Libraries", icon: Library },
     { id: "settings", label: "Settings", icon: SlidersHorizontal },
     { id: "people", label: "People", icon: Users },
@@ -169,6 +177,7 @@ export default function AdminPage({ isOpen, onClose, server = null }: { isOpen: 
           </div>
           <div className="flex-1 overflow-y-auto px-6 pb-6 flex flex-col gap-5 text-[13px] text-zinc-300">
             {section === "server" && <ServerSection />}
+            {section === "disks" && <DisksSection adminCall={adminCall} />}
             {section === "libraries" && <LibrariesSection />}
             {section === "settings" && <SettingsSection />}
             {section === "people" && <PeopleSection />}

@@ -425,7 +425,7 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     gz.finish().map_err(|e| e.to_string())
 }
 
-fn root_mark(root: &str) -> String {
+pub(crate) fn root_mark(root: &str) -> String {
     blake3::hash(root.as_bytes()).to_hex()[..8].to_string()
 }
 

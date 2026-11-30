@@ -56,11 +56,16 @@ src-tauri/                Cargo workspace root, and the desktop app crate ("Lumi
                           import, watch, ...; tests.rs holds the engine tests
   crates/lumina-server/   headless server binary (serve / scan / libraries / restore-backup / users):
                           accounts.rs (users, sessions), http/ (axum: login, RPC table with roles, web client),
-                          settings.rs (libraries and settings changed on the admin page: server-settings.json)
+                          settings.rs (libraries and settings changed on the admin page: server-settings.json),
+                          disks.rs (disk health, free space and backups checked every 10 minutes into findings for the
+                          admin page's Disks, the tray, the apps' banner for admins and email through mail.rs; the
+                          nightly database copy; Back up now to a USB disk), move_library.rs (`move-library OLD NEW`)
   crates/lumina-tray/     tray icon for the server's own computer: status from /local/status with the key in
                           the data folder (local-access.key), admin page, start/stop (systemd, compose, child)
 server/                   Dockerfile and docker-compose.yml (CUDA + ffmpeg + Ollama); systemd units for a native
-                          install and the nightly upgrade timer. cachy runs natively: /srv/lumina, lumina-server.service,
+                          install and the nightly upgrade timer; disk-health/ and backup/: scripts run once with sudo
+                          (SMART readings every hour into data/disk-health/, smartd's self-tests, the restic cloud copy),
+                          shipped in the bundle's bin/setup/. cachy runs natively: /srv/lumina, lumina-server.service,
                           upgraded with scripts/linux/upgrade-server.sh from each release's server bundle
                           (.github/workflows/server.yml); the ONNX Runtime .so files must sit next to the binary
 installer/                "Lumina Setup" (Windows)
@@ -120,7 +125,8 @@ built `dist`), `LUMINA_UPLOAD_LIBRARY` (default the first library). Uploads (`ht
 land in `<library>/uploads/<user>/`; `/media/download/{hash}` sends originals with their BLAKE3. The web client's
 Export and Download go through `POST /api/export` (a zip of JPEGs or originals in `<data_dir>/exports/`, per user,
 kept an hour) and `GET /api/export/{id}` (`http/export.rs`, `export::export_zip`).
-`LUMINA_FFMPEG` names another ffmpeg. The admin page's Libraries and Settings change libraries, the upload library,
+`database_backups` (a folder: a .luminabackup every night) and `[backup_disk]` (`mount`, `uuid`: a USB disk plugged in
+now and then) are set in the file only. `LUMINA_FFMPEG` names another ffmpeg. The admin page's Libraries and Settings change libraries, the upload library,
 the caption model and Ollama's address while the server runs (`settings.rs`, saved in `<data_dir>/server-settings.json`
 over the file; variables win). A library taken off is hidden (`settings::served`), its rows kept. Accounts: `lumina-server create-user NAME --role admin` (see
 `server/README.md`); HTTPS comes from `tailscale serve` in front of `127.0.0.1:8080`.

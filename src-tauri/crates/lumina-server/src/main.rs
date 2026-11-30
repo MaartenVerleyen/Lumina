@@ -4,11 +4,14 @@
 mod accounts;
 mod changes;
 mod config;
+mod disks;
 mod dynamic;
 mod host;
 mod http;
 mod lean;
 mod listing;
+mod mail;
+mod move_library;
 mod person_names;
 mod pipeline;
 mod restore;
@@ -34,6 +37,8 @@ Commands:
   serve                     Bring every library up to date, then keep it so as files change (Ctrl+C stops)
   scan [FOLDER...]          Bring the given folders (default: the configured libraries) up to date and stop
   libraries                 List the libraries in the database
+  move-library OLD NEW      A library's files were copied from OLD to NEW: its photos follow, with their values
+                            (into the library at NEW if there is one; the server must be stopped)
   restore-backup FILE [--map FROM=TO]...
                             Put a .luminabackup in place of the database (paths under FROM move to TO)
 
@@ -94,6 +99,7 @@ async fn main() {
             account_command(&host, &command, rest)
         }
         "restore-backup" => restore(host, rest).await,
+        "move-library" => move_library(&config, &host, rest).await,
         other => Err(format!("Unknown command: {other}\n\n{USAGE}")),
     };
     if let Err(e) = result {
@@ -137,6 +143,8 @@ async fn serve(config: &Config, host: Arc<ServerHost>) -> Result<(), String> {
     start_web_server(config, host.clone()).await?;
     // Shared dynamic albums follow the library as it changes
     dynamic::keep_up(host.clone());
+    // The disks' health and the backups, checked every 10 minutes (and the night's copy of the database)
+    disks::keep_watching(host.clone(), Arc::new(config.clone()));
     // Each library's list is made now and kept up to date, so no window waits for it
     listing::keep_ready(host.clone());
     // Trips and big days are made again in the background when the photos they come from change
@@ -192,6 +200,40 @@ fn list_libraries(host: &ServerHost) -> Result<(), String> {
     }
     for l in all {
         println!("{:>8} photos  {}", l.photos, l.root);
+    }
+    Ok(())
+}
+
+async fn move_library(config: &Config, host: &ServerHost, args: &[String]) -> Result<(), String> {
+    let [old, new] = args else {
+        return Err("move-library needs the library's old folder and the folder its files were copied to".to_string());
+    };
+    // The running server keeps lists and settings in memory that this changes under it
+    let listen = config.listen();
+    if tokio::net::TcpListener::bind(&listen).await.is_err() {
+        return Err(format!("Something listens on {listen}: stop the server first (systemctl stop lumina-server)"));
+    }
+    let mut conn = db::open_global_db(host)?;
+    let before: usize = libraries::list(&conn)?.iter().map(|l| l.photos).sum();
+    let moved = move_library::move_library(&mut conn, &host.data_dir(), old, new)?;
+    move_library::forget_listing_state(&host.data_dir(), &libraries::normalize_root(old));
+    move_library::forget_listing_state(&host.data_dir(), &libraries::normalize_root(new));
+    let after = libraries::list(&conn)?;
+    println!(
+        "{} photos moved to {new}{} ({} of them had no file before the move either)",
+        moved.photos,
+        if moved.merged { ", joined with the library that was there" } else { "" },
+        moved.already_gone
+    );
+    for line in &moved.roles {
+        println!("  role {line}");
+    }
+    println!("Photos in all libraries: {before} before, {} now", after.iter().map(|l| l.photos).sum::<usize>());
+    for l in &after {
+        println!("{:>8} photos  {}", l.photos, l.root);
+    }
+    if config.libraries.iter().any(|r| settings::same_root(r, old)) {
+        println!("The configuration still lists {old}: change it to {new} before starting the server");
     }
     Ok(())
 }

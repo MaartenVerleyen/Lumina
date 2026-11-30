@@ -282,7 +282,22 @@ fn describe(status: Option<&JsonValue>) -> (Vec<String>, String, State) {
     if lines.len() == 1 {
         lines.push("Nothing to do".to_string());
     }
-    (lines, tip, if busy { State::Working } else { State::Idle })
+    // The disks and backups (the admin page's Disks): what needs attention colours the icon
+    let health = &s["health"];
+    let findings = health["findings"].as_array().cloned().unwrap_or_default();
+    for f in findings.iter().filter(|f| f["level"] != "info").take(3) {
+        lines.push(format!("Disks: {}", f["title"].as_str().unwrap_or("")));
+    }
+    let state = match health["level"].as_str() {
+        Some("act") => State::Act,
+        Some("watch") => State::Watch,
+        _ if busy => State::Working,
+        _ => State::Idle,
+    };
+    if let Some(f) = findings.iter().find(|f| f["level"] != "info") {
+        tip = format!("Lumina server: {}", f["title"].as_str().unwrap_or(""));
+    }
+    (lines, tip, state)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -290,14 +305,20 @@ enum State {
     Stopped,
     Idle,
     Working,
+    // A disk or a backup needs an eye kept on it (amber), or action now (red)
+    Watch,
+    Act,
 }
 
-// A round icon: green when idle, blue while working, grey when the server doesn't answer
+// A round icon: green when idle, blue while working, grey when the server doesn't answer, amber or red when a disk
+// or a backup needs attention
 fn icon(state: State) -> Icon {
     let (r, g, b) = match state {
         State::Idle => (52, 211, 153),
         State::Working => (96, 165, 250),
         State::Stopped => (140, 140, 150),
+        State::Watch => (251, 191, 36),
+        State::Act => (248, 113, 113),
     };
     let size = 32u32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);

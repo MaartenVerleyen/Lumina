@@ -14,6 +14,14 @@ export interface ReleaseNotes {
 // Newest first. Add an entry for every release that should greet updating users with "What's new".
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: "6.3.11",
+    items: [
+      { title: "Disks and backups on the server", text: "The server's admin page has a new Disks and backups page: each disk's health (its own SMART checks and self-tests, temperature, damaged sectors), the free space, and when the backups last ran. When a disk shows signs of failing, a backup is late or a disk is filling up, admins see a bar at the top of the app, the tray icon on the server turns amber or red, and an email can go out. Setting it up is one command on the server (see the server's README)." },
+      { title: "Backups of the server", text: "The server copies its database every night, can copy the photos to a USB disk you plug in now and then (Back up now on the admin page; nothing is ever deleted from it), and works with an encrypted nightly copy to the cloud (restic, for example to Backblaze B2)." },
+      { title: "Move a library to another disk", text: "lumina-server move-library moves a library to the folder its files were copied to, and can join two libraries into one, keeping every rating, tag, person, album and caption. Phones and computers keep backing up and following albums as before." },
+    ],
+  },
+  {
     version: "6.3.10",
     items: [
       { title: "Trips and big days with names", text: "Lumina now works out trips and big days itself, from the dates, places, people and captions of your photos, and names them: \"Ski trip to Les Arcs\", \"France - Summer of 2025\", \"Birthday of Emma\", \"Visit from Ann & Bert\", \"Christmas at home\". Days with many photos but nothing special no longer count as big days, and photos from a phone that stayed home no longer join a trip. A name you give a trip still wins." },

@@ -8,6 +8,11 @@
 //   web_dir = "/opt/lumina/web"            # the built web client (default: `dist` next to the binary,
 //                                          # else /opt/lumina/web)
 //   upload_library = "/photos"             # where uploads go, in uploads/<user>/ (default: the first library)
+//   database_backups = "/backups"          # optional: a .luminabackup of the database every night (14 kept)
+//
+//   [backup_disk]                          # optional: a USB disk plugged in now and then to copy the photos to
+//   mount = "/mnt/backup"                  # where fstab mounts it (best with x-systemd.automount)
+//   uuid = "1234-ABCD"                     # its filesystem's UUID (`lsblk -f`): connected when it's in /dev/disk/by-uuid
 //
 // Environment variables override the file (handy in Docker): LUMINA_DATA_DIR, LUMINA_LIBRARIES (folders
 // separated by ";"), LUMINA_OLLAMA_URL, LUMINA_CAPTION_MODEL, LUMINA_LISTEN, LUMINA_WEB_DIR and
@@ -15,7 +20,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-#[derive(Deserialize, Default, Debug)]
+#[derive(Deserialize, Default, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub data_dir: Option<PathBuf>,
@@ -26,9 +31,18 @@ pub struct Config {
     pub listen: Option<String>,
     pub web_dir: Option<PathBuf>,
     pub upload_library: Option<String>,
+    pub database_backups: Option<PathBuf>,
+    pub backup_disk: Option<BackupDisk>,
     // The settings an environment variable set ("libraries", "caption_model", ...): the admin page can't change them
     #[serde(skip)]
     pub from_env: Vec<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct BackupDisk {
+    pub mount: PathBuf,
+    pub uuid: String,
 }
 
 impl Config {

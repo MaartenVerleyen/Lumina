@@ -112,6 +112,8 @@ pub async fn status(host: &ServerHost) -> Result<JsonValue, ApiError> {
             "captions": ai::batch_running(),
         },
         "libraries": libs,
+        // The disks and backups (disks.rs): the tray colours its icon by `health.level`
+        "health": crate::disks::last(),
         // What runs now, with its counts (the tray shows it too)
         "progress": host.progress(),
     }))
