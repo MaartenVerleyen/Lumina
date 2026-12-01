@@ -245,18 +245,25 @@ pub fn relocate_or_merge(conn: &mut Connection, id: i64, new_root: &str) -> Resu
         rows.flatten().collect()
     };
     let mut give_way: Vec<String> = Vec::new();
-    let mut stay: Vec<String> = Vec::new();
+    let mut stay: std::collections::HashSet<String> = std::collections::HashSet::new();
     {
-        let mut at = conn
-            .prepare("SELECT hash FROM photos WHERE lower(current_path) = lower(?1) AND hash != ?2")
+        // Every other photo's path read once: looking each one up with lower() reads the whole table per photo,
+        // hours for a library of tens of thousands
+        let mut stmt = conn
+            .prepare("SELECT lower(current_path), hash FROM photos WHERE library_id IS NOT ?1")
             .map_err(|e| e.to_string())?;
+        let others: std::collections::HashMap<String, String> = stmt
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
         for (hash, rel) in &rows {
-            let path = format!("{base}{sep}{}", rel.replace('/', sep));
-            let Ok(other) = at.query_row(params![path, hash], |r| r.get::<_, String>(0)) else { continue };
-            if untouched(conn, &other) {
-                give_way.push(other);
+            let path = format!("{base}{sep}{}", rel.replace('/', sep)).to_lowercase();
+            let Some(other) = others.get(&path).filter(|other| *other != hash) else { continue };
+            if untouched(conn, other) {
+                give_way.push(other.clone());
             } else {
-                stay.push(hash.clone());
+                stay.insert(hash.clone());
             }
         }
     }
