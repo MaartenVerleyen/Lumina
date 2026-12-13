@@ -280,7 +280,7 @@ pub struct OllamaPullProgress {
     pub done: bool,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 pub struct SimilarFaceCandidate {
     pub face_id: String,
     pub hash: String,
@@ -293,4 +293,12 @@ pub struct SimilarFaceCandidate {
     pub bbox_h: f64,
     pub current_person: Option<String>,
     pub similarity: f32,
+    // Confirmed faces only: when the name was given (unix seconds; none for faces named before 6.4), "auto" when
+    // auto-matching gave it, and the photo's date for sorting
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_by: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub captured_at: String,
 }

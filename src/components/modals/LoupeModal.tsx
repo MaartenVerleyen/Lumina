@@ -356,6 +356,8 @@ export default function LoupeModal({
       onMouseLeave={() => {
         isPanningRef.current = false;
       }}
+      // Opened from the face review: the review's keys stand aside while this is on top of it
+      data-own-escape
       className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex flex-col items-center justify-between p-6 select-none overflow-hidden"
     >
       {/* Top Bar inside Loupe: Photo Info, Zoom Controls, External Actions & Close */}

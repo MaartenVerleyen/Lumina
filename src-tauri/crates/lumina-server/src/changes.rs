@@ -14,7 +14,27 @@ pub fn ensure_table(conn: &Connection) -> Result<(), String> {
          );
          CREATE INDEX IF NOT EXISTS idx_changes_hash ON changes(hash, at);",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    date_names_from_history(conn);
+    Ok(())
+}
+
+// Commands that give a face its name
+const NAMING: &str = "'assign_faces_to_person_batch', 'assign_face_region_and_automatch'";
+
+// Faces named before 6.4 have no matched_at: the last naming command on their photo is when they were named
+// (or soon before, when one photo's faces were named at different times). Only faces without a date are
+// touched, so this costs nothing once they have one; names given on a desktop before its library came to the
+// server have no history and stay without.
+fn date_names_from_history(conn: &Connection) {
+    let _ = conn.execute(
+        &format!(
+            "UPDATE photo_faces SET matched_at = (SELECT max(at) FROM changes c WHERE c.hash = photo_faces.hash AND c.what IN ({NAMING}))
+             WHERE matched_at IS NULL AND COALESCE(person_name, '') != ''
+               AND EXISTS (SELECT 1 FROM changes c WHERE c.hash = photo_faces.hash AND c.what IN ({NAMING}))"
+        ),
+        [],
+    );
 }
 
 pub fn record(conn: &mut Connection, user_id: i64, hashes: &[String], what: &str) -> Result<(), String> {

@@ -145,6 +145,8 @@ async fn serve(config: &Config, host: Arc<ServerHost>) -> Result<(), String> {
     dynamic::keep_up(host.clone());
     // The disks' health and the backups, checked every 10 minutes (and the night's copy of the database)
     disks::keep_watching(host.clone(), Arc::new(config.clone()));
+    // Captions only in the caption hours, when the admin page sets them
+    pipeline::keep_caption_hours(host.clone());
     // Each library's list is made now and kept up to date, so no window waits for it
     listing::keep_ready(host.clone());
     // Trips and big days are made again in the background when the photos they come from change

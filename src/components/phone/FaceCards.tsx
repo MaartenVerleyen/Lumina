@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Check, ChevronsDown, Loader2, Undo2, UserPen, X } from "lucide-react";
+import { Check, ChevronsDown, ExternalLink, Loader2, Undo2, UserPen, X } from "lucide-react";
 import { call, callLocal, mediaUrl, onAndroid } from "../../api";
 import type { LibraryState } from "../../hooks/useLibraryState";
 import type { FaceInstance, SimilarFaceCandidate } from "../../types/lumina";
 import { swipeAnswer, swipeHint, swipeTilt, type SwipeAnswer } from "../../utils/swipe";
-import SpotlightPhoto from "../modals/SpotlightPhoto";
+import SpotlightPhoto, { isVideoFace } from "../modals/SpotlightPhoto";
 import { useBackCloses } from "./navigation";
 import { FaceSheet } from "./PhoneViewer";
 import { applyFaces } from "./faces";
@@ -36,6 +36,7 @@ export default function FaceCards({
   setCandidates,
   likely,
   onFinished,
+  onOpenPhoto,
 }: {
   lib: LibraryState;
   name: string;
@@ -45,6 +46,8 @@ export default function FaceCards({
   // At or above this similarity a face is labelled Likely
   likely: number;
   onFinished: () => void;
+  // Shows the photo in the library's viewer; false when it isn't in the open library
+  onOpenPhoto?: (hash: string) => boolean;
 }) {
   const [total] = useState(() => candidates.length);
   const [history, setHistory] = useState<Answered[]>([]);
@@ -58,6 +61,23 @@ export default function FaceCards({
   const pointer = useRef<{ x: number; y: number; t: number; lastX: number; lastY: number; lastT: number; moved: boolean } | null>(null);
   // The answer a let-go would give now: the phone buzzes once each time it changes to one
   const armed = useRef<SwipeAnswer | null>(null);
+
+  // The full-screen photo closes first and takes its step of the phone's history back with it; the viewer opens
+  // once that step is gone, so back from the viewer comes to the card (and the time-out covers a missed step)
+  const openPhoto = (hash: string) => {
+    if (!onOpenPhoto) return;
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("popstate", onPop);
+      if (!onOpenPhoto(hash)) setError("This photo isn't in the library that's open.");
+    };
+    const onPop = () => window.setTimeout(go, 0);
+    window.addEventListener("popstate", onPop);
+    window.setTimeout(go, 600);
+    setSpotlight(false);
+  };
   // The last press was a tap (not a drag): its click opens the whole photo
   const tapped = useRef(false);
   const current = candidates[0] ?? null;
@@ -337,7 +357,7 @@ export default function FaceCards({
         >
           {/* The whole photo with the face boxed fills the card; a tap opens it full screen */}
           <div className="relative flex-1 min-h-0 p-2 bg-zinc-950 pointer-events-none">
-            <SpotlightPhoto cand={current} upcoming={candidates.slice(1, 3)} label={label} />
+            <SpotlightPhoto cand={current} upcoming={candidates.slice(1, 3)} label={label} controls={false} />
             {/* The face close up, for a small face in a wide photo */}
             <img
               src={mediaUrl({ kind: "face", path: current.face_thumb })}
@@ -395,7 +415,7 @@ export default function FaceCards({
           onDone={(changed) => void namedSomeoneElse(naming, changed)}
         />
       )}
-      {spotlight && <Spotlight cand={current} label={label} onClose={() => setSpotlight(false)} />}
+      {spotlight && <Spotlight cand={current} label={label} onClose={() => setSpotlight(false)} onOpen={onOpenPhoto ? () => openPhoto(current.hash) : undefined} />}
     </div>
   );
 }
@@ -415,12 +435,41 @@ function RoundButton({ label, onClick, small, className, children }: { label: st
   );
 }
 
-// The photo large, over everything; back or a tap closes it
-function Spotlight({ cand, label, onClose }: { cand: SimilarFaceCandidate; label: string; onClose: () => void }) {
+// The photo large, over everything, to pinch into a small face; back or the cross closes it. From here the
+// photo opens in the library's viewer (its details, or a video played), and back comes to the card again.
+function Spotlight({
+  cand,
+  label,
+  onClose,
+  onOpen,
+}: {
+  cand: SimilarFaceCandidate;
+  label: string;
+  onClose: () => void;
+  onOpen?: () => void;
+}) {
   useBackCloses(onClose);
+  const video = isVideoFace(cand);
   return (
-    <div onClick={onClose} className="fixed inset-0 z-50 bg-black flex p-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)", paddingBottom: "calc(env(safe-area-inset-bottom) + 0.5rem)" }}>
-      <SpotlightPhoto cand={cand} upcoming={[]} label={label} />
+    <div className="fixed inset-0 z-50 bg-black flex flex-col" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+      <div className="shrink-0 flex items-center gap-2 px-2 py-1.5">
+        <button onClick={onClose} aria-label="Close" className="p-2.5 rounded-full text-zinc-300 active:bg-white/10">
+          <X className="w-6 h-6" />
+        </button>
+        <span className="flex-1 min-w-0 truncate text-xs text-zinc-500">{cand.photo_name}</span>
+        {onOpen && (
+          <button
+            onClick={onOpen}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-full text-sm text-zinc-200 bg-white/10 active:bg-white/20"
+          >
+            <ExternalLink className="w-4 h-4" />
+            {video ? "Play the video" : "Open"}
+          </button>
+        )}
+      </div>
+      <div className="flex-1 min-h-0 flex p-2">
+        <SpotlightPhoto cand={cand} upcoming={[]} label={label} />
+      </div>
     </div>
   );
 }

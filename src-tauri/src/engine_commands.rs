@@ -320,6 +320,26 @@ pub async fn assign_faces_to_person_batch(app: AppHandle, face_ids: Vec<String>,
 }
 
 #[tauri::command]
+pub fn get_matching_settings(app: AppHandle) -> face_review::MatchingSettings {
+    face_review::matching_settings(&app)
+}
+
+#[tauri::command]
+pub fn save_matching_settings(app: AppHandle, settings: face_review::MatchingSettings) -> Result<(), String> {
+    face_review::save_matching_settings(&app, settings)
+}
+
+#[tauri::command]
+pub async fn count_auto_matches(app: AppHandle, percent: f32, root_folder: Option<String>) -> Result<face_review::AutoMatched, String> {
+    face_review::count_auto_matches(Arc::new(app), percent, root_folder).await
+}
+
+#[tauri::command]
+pub async fn auto_match_with_setting(app: AppHandle, root_folder: Option<String>) -> Result<face_review::AutoMatched, String> {
+    face_review::auto_match_with_setting(Arc::new(app), root_folder).await
+}
+
+#[tauri::command]
 pub async fn get_unknown_face_clusters(app: AppHandle, root_folder: Option<String>) -> Result<Vec<face_review::FaceCluster>, String> {
     face_review::get_unknown_face_clusters(Arc::new(app), root_folder).await
 }

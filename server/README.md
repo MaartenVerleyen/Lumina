@@ -139,6 +139,12 @@ variable stays as the variable says, and the admin page shows it as fixed. A lib
 scanned or shown, but its photos' ratings, faces and albums stay in the database: adding the folder again
 brings them back.
 
+Settings → Captions can also limit captions to set hours (for instance 2:00 to 7:00, the server's local time), to keep
+the graphics card free during the day: new photos wait for the window, a batch still running at its end stops and
+Ollama unloads its model. Faces and smart search don't wait. Settings → Faces → Matching names every face that
+matches someone by at least the percentage set (60% or more); the server does it again after each face scan. That
+setting is kept in `face-matching.json` in the data folder.
+
 ### Upgrading
 
 Every release carries a ready server bundle, built on GitHub (`.github/workflows/server.yml`, about 15

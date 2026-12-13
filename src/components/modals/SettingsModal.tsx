@@ -1,5 +1,6 @@
 import { useEffect, useState, ReactNode } from "react";
-import { ALL_PHOTOS, allPhotosCandidates, call, excludedSources, inDesktopApp, onAndroid, setExcludedSources, type Source } from "../../api";
+import { ALL_PHOTOS, allPhotosCandidates, call, callLocal, excludedSources, inDesktopApp, localJobRoots, onAndroid, setExcludedSources, type Source } from "../../api";
+import { AutoMatchSetting } from "../faces/AutoMatchSetting";
 import { sourceKey } from "../../api/allPhotos";
 import { libraryName } from "../../utils/photoHelpers";
 import { ServersSettings } from "../servers/Servers";
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import type { LibraryState } from "../../hooks/useLibraryState";
-import { OllamaStatus } from "../../types/lumina";
+import type { AutoMatched, OllamaStatus } from "../../types/lumina";
 import { UNKNOWN_FACES } from "./FaceMatchReviewModal";
 import luminaMark from "../../assets/lumina-mark.svg";
 import { useSettings, updateSettings } from "../../settings";
@@ -674,6 +675,23 @@ export default function SettingsModal({
                   )}
                   {!access.edit && <Row label="People" hint="Naming faces needs the editor role." />}
                 </Group>
+                {/* This PC's engine; a server's is set on its admin page */}
+                {inDesktopApp && access.edit && localJobRoots().length > 0 && (
+                  <Group title="Matching">
+                    <AutoMatchSetting
+                      load={async () => (await callLocal<{ auto_match: number | null }>("get_matching_settings")).auto_match ?? null}
+                      count={(percent) => callLocal<AutoMatched>("count_auto_matches", { percent, rootFolder: null })}
+                      save={async (percent) => {
+                        await callLocal("save_matching_settings", { settings: { auto_match: percent } });
+                        if (percent === null) return 0;
+                        const matched = await callLocal<AutoMatched>("auto_match_with_setting", { rootFolder: null });
+                        lib.applyFaces(matched.photo_faces ?? {});
+                        await lib.refreshPeople();
+                        return matched.faces;
+                      }}
+                    />
+                  </Group>
+                )}
               </>
             )}
 

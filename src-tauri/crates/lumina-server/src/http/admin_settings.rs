@@ -7,7 +7,7 @@ use crate::pipeline::Job;
 use crate::settings;
 use axum::http::StatusCode;
 use lumina_core::host::Host;
-use lumina_core::{ai, db, libraries, watch};
+use lumina_core::{ai, db, face_review, libraries, watch};
 use serde_json::{json, Value as JsonValue};
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +32,8 @@ pub fn settings_view(host: &ServerHost) -> Result<JsonValue, ApiError> {
         "upload_library": live.upload_library,
         "caption_model": live.caption_model,
         "ollama_url": live.ollama_url.clone().unwrap_or_else(ai::ollama_url),
+        "face_auto_match": face_review::matching_settings(host).auto_match,
+        "caption_hours": live.caption_hours,
         "fixed": live.fixed,
     }))
 }
@@ -165,6 +167,30 @@ pub fn save_settings(
     })?;
     host.jobs.set_caption_model(updated.caption_model.clone());
     ai::set_ollama_url(updated.ollama_url.as_deref().unwrap_or(""));
+    settings_view(host)
+}
+
+// Auto-matching faces (a percentage, or None for off) and the hours captions run in (None: as photos come in).
+// A new or lower percentage names what clears it now, as a job; captions waiting for their hours aren't
+// started early.
+pub fn save_schedule(host: &ServerHost, face_auto_match: Option<f32>, caption_hours: Option<(u8, u8)>) -> Result<JsonValue, ApiError> {
+    if let Some(percent) = face_auto_match {
+        if !(face_review::AUTO_MATCH_MIN_PERCENT..=100.0).contains(&percent) {
+            return Err(bad(format!("Auto-matching takes {}% to 100%", face_review::AUTO_MATCH_MIN_PERCENT)));
+        }
+    }
+    if caption_hours.is_some_and(|(start, end)| start > 23 || end > 23) {
+        return Err(bad("The caption hours are 0 to 23"));
+    }
+    let before = face_review::matching_settings(host).auto_match;
+    face_review::save_matching_settings(host, face_review::MatchingSettings { auto_match: face_auto_match })?;
+    settings::update(|l| {
+        l.caption_hours = caption_hours;
+        Ok(())
+    })?;
+    if face_auto_match.is_some_and(|p| before.is_none_or(|b| p < b)) {
+        host.jobs.queue(Job::AutoMatch).map_err(bad)?;
+    }
     settings_view(host)
 }
 

@@ -678,9 +678,13 @@ pub fn record_face_v2(
     let face_thumb_str = face_thumb_path.to_string_lossy().to_string();
 
     let _ = conn.execute(
-        "INSERT INTO photo_faces (face_id, hash, bbox_x, bbox_y, bbox_w, bbox_h, person_name, face_thumb, embedding, embedding_blob, engine, confidence, source, eyes_open, face_sharpness)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '[]', ?9, ?10, ?11, ?12, ?13, ?14)
+        "INSERT INTO photo_faces (face_id, hash, bbox_x, bbox_y, bbox_w, bbox_h, person_name, face_thumb, embedding, embedding_blob, engine, confidence, source, eyes_open, face_sharpness, matched_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '[]', ?9, ?10, ?11, ?12, ?13, ?14, CASE WHEN ?7 IS NULL THEN NULL ELSE CAST(strftime('%s', 'now') AS INTEGER) END)
          ON CONFLICT(face_id) DO UPDATE SET
+            matched_at = CASE WHEN excluded.person_name IS NULL OR lower(COALESCE(photo_faces.person_name, '')) = lower(excluded.person_name)
+                              THEN photo_faces.matched_at ELSE excluded.matched_at END,
+            matched_by = CASE WHEN excluded.person_name IS NULL OR lower(COALESCE(photo_faces.person_name, '')) = lower(excluded.person_name)
+                              THEN photo_faces.matched_by ELSE NULL END,
             bbox_x = excluded.bbox_x,
             bbox_y = excluded.bbox_y,
             bbox_w = excluded.bbox_w,

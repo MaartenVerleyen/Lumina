@@ -7,6 +7,8 @@ import { formatBytes } from "../../utils/photoHelpers";
 import { useAccount } from "../auth/ServerGate";
 import DisksSection from "./DisksSection";
 import { takeAdminSection } from "./adminSection";
+import { AutoMatchSetting } from "../faces/AutoMatchSetting";
+import type { AutoMatched } from "../../types/lumina";
 
 // The server's admin page (admins only): what the server is doing and has still to do, its libraries and
 // settings, the accounts with their roles per library, and restoring a backup. The web client shows it for its
@@ -59,6 +61,10 @@ interface ServerSettings {
   upload_library: string | null;
   caption_model: string | null;
   ollama_url: string;
+  // Faces named without asking from this percentage (null: off), and the hours captions run in (null: as photos
+  // come in)
+  face_auto_match: number | null;
+  caption_hours: [number, number] | null;
   // Set by an environment variable where the server starts
   fixed: string[];
 }
@@ -867,13 +873,20 @@ function FolderBrowser({ start, onPick }: { start: string | null; onPick: (path:
 function SettingsSection() {
   const [settings, setSettings] = useState<ServerSettings | null>(null);
   const [models, setModels] = useState<string[]>([]);
-  const [form, setForm] = useState({ upload_library: "", caption_model: "", ollama_url: "" });
+  const [form, setForm] = useState({ upload_library: "", caption_model: "", ollama_url: "", hours_on: false, start: 2, end: 7 });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const show = (s: ServerSettings) => {
     setSettings(s);
-    setForm({ upload_library: s.upload_library ?? "", caption_model: s.caption_model ?? "", ollama_url: s.ollama_url ?? "" });
+    setForm({
+      upload_library: s.upload_library ?? "",
+      caption_model: s.caption_model ?? "",
+      ollama_url: s.ollama_url ?? "",
+      hours_on: s.caption_hours !== null,
+      start: s.caption_hours?.[0] ?? 2,
+      end: s.caption_hours?.[1] ?? 7,
+    });
   };
   useEffect(() => {
     adminCall<ServerSettings>("admin_get_settings")
@@ -896,6 +909,12 @@ function SettingsSection() {
           uploadLibrary: fixed("upload_library") ? null : form.upload_library,
           captionModel: fixed("caption_model") ? null : form.caption_model,
           ollamaUrl: fixed("ollama_url") ? null : form.ollama_url,
+        })
+      );
+      show(
+        await adminCall<ServerSettings>("admin_save_schedule", {
+          faceAutoMatch: settings.face_auto_match,
+          captionHours: form.hours_on ? [form.start, form.end] : null,
         })
       );
       setNotice("Saved. The server uses the new settings from now on.");
@@ -969,6 +988,39 @@ function SettingsSection() {
             onChange={(e) => setForm({ ...form, ollama_url: e.target.value })}
           />
         </div>
+        <div className="flex items-center justify-between gap-6 px-4 py-2.5">
+          <div>
+            <div className="text-zinc-200">When captions are written</div>
+            <div className="text-[12px] text-zinc-500">
+              The caption model fills most of the graphics card while it runs. In set hours, new photos wait for them; a batch
+              still running at the end stops and the model is unloaded. Faces and smart search don't wait.
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <select className={select} value={form.hours_on ? "hours" : "always"} onChange={(e) => setForm({ ...form, hours_on: e.target.value === "hours" })}>
+              <option value="always">As photos come in</option>
+              <option value="hours">Only between</option>
+            </select>
+            {form.hours_on && (
+              <>
+                <HourPicker value={form.start} onChange={(start) => setForm({ ...form, start })} label="From" />
+                <span className="text-zinc-500">and</span>
+                <HourPicker value={form.end} onChange={(end) => setForm({ ...form, end })} label="Until" />
+              </>
+            )}
+          </div>
+        </div>
+      </Group>
+      <Group title="Faces">
+        <AutoMatchSetting
+          load={async () => settings.face_auto_match}
+          count={(percent) => adminCall<AutoMatched>("admin_count_auto_matches", { percent })}
+          save={async (percent) => {
+            show(await adminCall<ServerSettings>("admin_save_schedule", { faceAutoMatch: percent, captionHours: settings.caption_hours }));
+            // The server names them as a job of its own; the review and the grid follow when it's done
+            return null;
+          }}
+        />
       </Group>
       <div className="flex items-center justify-between gap-4">
         <p className="text-[12px] text-zinc-500">The address the server listens on and its data folder are set in lumina-server.toml.</p>
@@ -977,5 +1029,18 @@ function SettingsSection() {
         </Button>
       </div>
     </>
+  );
+}
+
+// An hour of the day, as the server's clock has it
+function HourPicker({ value, onChange, label }: { value: number; onChange: (hour: number) => void; label: string }) {
+  return (
+    <select className={select} value={value} aria-label={label} onChange={(e) => onChange(Number(e.target.value))}>
+      {Array.from({ length: 24 }, (_, h) => (
+        <option key={h} value={h}>
+          {String(h).padStart(2, "0")}:00
+        </option>
+      ))}
+    </select>
   );
 }

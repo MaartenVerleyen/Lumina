@@ -87,6 +87,10 @@ with a final `done: true`.
   a new root. Folder-scoped queries still use `current_path LIKE make_folder_prefix(root)`.
 - Videos are `photos` rows with `media_type = 'video'`. Video faces carry their frame in the id.
 - `photos.faces_engine`: the face engine that last scanned the photo (the server's backlog skips those).
+- `photo_faces.matched_at` / `matched_by`: when a face got its current name and whether the auto-match gave it (`'auto'`);
+  set by `face_review::name_face` and `assign_faces`, cleared with the name. On the server `changes.rs` dates older
+  names from the change history. The auto-match bar is `<data_dir>/face-matching.json` (`face_review::matching_settings`,
+  60% at least), shared by the desktop app and the server; the server runs it after each face scan (`Job::AutoMatch`).
 - `photos.rev`: a revision that goes up when something a listing shows about the photo changes (its row, tags,
   people, faces), kept by triggers (`revision.rs`; the counter is the one-row table `revision`). A new column
   a listing shows must be added to `PHOTO_COLUMNS` there. The server keeps each library's list ready
@@ -127,7 +131,8 @@ Export and Download go through `POST /api/export` (a zip of JPEGs or originals i
 kept an hour) and `GET /api/export/{id}` (`http/export.rs`, `export::export_zip`).
 `database_backups` (a folder: a .luminabackup every night) and `[backup_disk]` (`mount`, `uuid`: a USB disk plugged in
 now and then) are set in the file only. `LUMINA_FFMPEG` names another ffmpeg. The admin page's Libraries and Settings change libraries, the upload library,
-the caption model and Ollama's address while the server runs (`settings.rs`, saved in `<data_dir>/server-settings.json`
+the caption model and Ollama's address while the server runs (and the hours captions may run in, `caption_hours`: `pipeline::keep_caption_hours`
+queues `Job::NightCaptions` when they start and stops and unloads Ollama when they end) (`settings.rs`, saved in `<data_dir>/server-settings.json`
 over the file; variables win). A library taken off is hidden (`settings::served`), its rows kept. Accounts: `lumina-server create-user NAME --role admin` (see
 `server/README.md`); HTTPS comes from `tailscale serve` in front of `127.0.0.1:8080`.
 

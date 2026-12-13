@@ -278,6 +278,7 @@ fn every_face_suggestion(app: &dyn Host, conn: &Connection, root_folder: Option<
             bbox_h: u.bbox.3,
             current_person: None,
             similarity: (score * 1000.0).round() / 10.0,
+            ..Default::default()
         });
     }
     for list in out.values_mut() {
@@ -372,7 +373,8 @@ pub async fn get_confirmed_faces_for_person(app: SharedHost, person_name: String
         let mut stmt = conn
             .prepare(
                 "SELECT pf.face_id, pf.hash, pf.face_thumb, pf.person_name,
-                        COALESCE(p.current_path, ''), pf.bbox_x, pf.bbox_y, pf.bbox_w, pf.bbox_h
+                        COALESCE(p.current_path, ''), pf.bbox_x, pf.bbox_y, pf.bbox_w, pf.bbox_h,
+                        pf.matched_at, pf.matched_by, COALESCE(p.captured_at, '')
                  FROM photo_faces pf
                  LEFT JOIN photos p ON pf.hash = p.hash
                  WHERE lower(pf.person_name) = lower(?1)
@@ -382,42 +384,71 @@ pub async fn get_confirmed_faces_for_person(app: SharedHost, person_name: String
 
         let rows = stmt
             .query_map(params![clean], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, f64>(5)?,
-                    r.get::<_, f64>(6)?,
-                    r.get::<_, f64>(7)?,
-                    r.get::<_, f64>(8)?,
-                ))
+                let (photo_name, photo_path) = format_display_photo_path(&r.get::<_, String>(0)?, r.get(4)?, &r.get::<_, String>(1)?, &previews_dir, &thumbs_dir);
+                Ok(SimilarFaceCandidate {
+                    face_id: r.get(0)?,
+                    hash: r.get(1)?,
+                    face_thumb: r.get(2)?,
+                    current_person: r.get(3)?,
+                    photo_name,
+                    photo_path,
+                    bbox_x: r.get(5)?,
+                    bbox_y: r.get(6)?,
+                    bbox_w: r.get(7)?,
+                    bbox_h: r.get(8)?,
+                    matched_at: r.get(9)?,
+                    matched_by: r.get(10)?,
+                    captured_at: r.get(11)?,
+                    similarity: 100.0,
+                })
             })
             .map_err(|e| e.to_string())?;
-
-        let mut out = Vec::new();
-        for (face_id, hash, face_thumb, cur_person, photo_path, bx, by, bw, bh) in rows.flatten() {
-            let (photo_name, display_photo_path) =
-                format_display_photo_path(&face_id, photo_path, &hash, &previews_dir, &thumbs_dir);
-            out.push(SimilarFaceCandidate {
-                face_id,
-                hash,
-                face_thumb,
-                photo_name,
-                photo_path: display_photo_path,
-                bbox_x: bx,
-                bbox_y: by,
-                bbox_w: bw,
-                bbox_h: bh,
-                current_person: cur_person,
-                similarity: 100.0,
-            });
+        let mut out: Vec<SimilarFaceCandidate> = rows.flatten().collect();
+        let scores = confirmed_scores(&conn, &out.iter().map(|c| c.face_id.clone()).collect::<Vec<_>>());
+        for (face, score) in out.iter_mut().zip(scores) {
+            if let Some(score) = score {
+                face.similarity = (score * 1000.0).round() / 10.0;
+            }
         }
         Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// How well each of a person's confirmed faces matches the rest of them, scored like a suggestion (0..1): the
+// face is left out of the centroid and its own reference, or every face would match itself. None for a face
+// without a vector (an older engine) or a person with one face.
+fn confirmed_scores(conn: &Connection, face_ids: &[String]) -> Vec<Option<f32>> {
+    ensure_embedding_cache_loaded(conn);
+    let vectors: Vec<Option<Vec<f32>>> = match FACE_EMBEDDING_CACHE.lock() {
+        Ok(cache) => face_ids.iter().map(|id| cache.get(id).filter(|v| v.len() == 512).cloned()).collect(),
+        Err(_) => return vec![None; face_ids.len()],
+    };
+    let all: Vec<Vec<f32>> = vectors.iter().flatten().cloned().collect();
+    if all.len() < 2 {
+        return vec![None; face_ids.len()];
+    }
+    let mut sum = vec![0.0f32; 512];
+    for v in &all {
+        for (s, x) in sum.iter_mut().zip(v) {
+            *s += x;
+        }
+    }
+    let refs = select_diverse(all, MAX_REFERENCES);
+    vectors
+        .par_iter()
+        .map(|v| {
+            let v = v.as_ref()?;
+            let rest: Vec<f32> = sum.iter().zip(v).map(|(s, x)| s - x).collect();
+            let norm = rest.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+            let centroid = dot(v, &rest) / norm;
+            // Its own reference is the one identical to it
+            let best = refs.iter().map(|r| dot(v, r)).filter(|s| *s < 0.9999).fold(f32::MIN, f32::max);
+            let best = if best == f32::MIN { centroid } else { best };
+            Some(0.55 * best + 0.45 * centroid)
+        })
+        .collect()
 }
 
 pub async fn get_rejected_faces_for_person(app: SharedHost, person_name: String) -> Result<Vec<SimilarFaceCandidate>, String> {
@@ -474,6 +505,7 @@ pub async fn get_rejected_faces_for_person(app: SharedHost, person_name: String)
                 bbox_h: bh,
                 current_person: cur_person,
                 similarity: 0.0,
+                ..Default::default()
             });
         }
         Ok(out)
@@ -592,6 +624,7 @@ pub async fn get_ignored_faces(app: SharedHost, root_folder: Option<String>) -> 
                     bbox_h: r.get(7)?,
                     current_person: None,
                     similarity: 0.0,
+                    ..Default::default()
                 })
             })
             .map_err(|e| e.to_string())?
@@ -644,7 +677,7 @@ pub async fn unassign_faces_batch(app: SharedHost, face_ids: Vec<String>, person
                     |r| r.get::<_, String>(0),
                 ) {
                     tx.execute(
-                        "UPDATE photo_faces SET person_name = NULL WHERE face_id = ?1",
+                        "UPDATE photo_faces SET person_name = NULL, matched_at = NULL, matched_by = NULL WHERE face_id = ?1",
                         params![fid],
                     ).map_err(|e| e.to_string())?;
                     if !affected_hashes.contains(&h) {
@@ -677,68 +710,187 @@ pub async fn get_pending_face_match_counts(app: SharedHost, root_folder: Option<
     .map_err(|e| e.to_string())?
 }
 
+// Gives a face its name, noting when and by what (None: by hand, "auto": auto-matching). A face that already
+// has that name keeps its date.
+pub fn name_face(conn: &Connection, face_id: &str, name: &str, by: Option<&str>) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE photo_faces SET
+            matched_at = CASE WHEN lower(COALESCE(person_name, '')) = lower(?1) THEN matched_at ELSE CAST(strftime('%s', 'now') AS INTEGER) END,
+            matched_by = CASE WHEN lower(COALESCE(person_name, '')) = lower(?1) THEN matched_by ELSE ?3 END,
+            person_name = ?1
+         WHERE face_id = ?2",
+        params![name, face_id, by],
+    )
+}
+
 pub async fn assign_faces_to_person_batch(app: SharedHost, face_ids: Vec<String>, person_name: String) -> Result<HashMap<String, Vec<FaceInstance>>, String> {
+    tokio::task::spawn_blocking(move || assign_faces(&mut open_global_db(&app)?, &face_ids, &person_name, None))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// Names the faces, links their photos to the person and takes them out of everyone's suggestions; answers the
+// faces of each photo it changed
+fn assign_faces(conn: &mut Connection, face_ids: &[String], person_name: &str, by: Option<&str>) -> Result<HashMap<String, Vec<FaceInstance>>, String> {
+    let clean = person_name.trim().to_string();
+    if clean.is_empty() || face_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut old_names_by_hash: Vec<(String, Option<String>)> = Vec::new();
+    {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("INSERT OR IGNORE INTO people (name) VALUES (?1)", params![clean]).map_err(|e| e.to_string())?;
+        for fid in face_ids {
+            if let Ok((h, thumb, old_person)) = tx.query_row(
+                "SELECT hash, face_thumb, person_name FROM photo_faces WHERE face_id = ?1",
+                params![fid],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
+            ) {
+                name_face(&tx, fid, &clean, by).map_err(|e| e.to_string())?;
+                tx.execute(
+                    "DELETE FROM face_rejections WHERE face_id = ?1 AND (lower(person_name) = lower(?2) OR person_name = ?3)",
+                    params![fid, clean, IGNORED_FACE],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.execute("INSERT OR IGNORE INTO photo_people (hash, person_name) VALUES (?1, ?2)", params![h, clean])
+                    .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "UPDATE people SET cover_face_thumb = ?1 WHERE name = ?2 AND (cover_face_thumb IS NULL OR cover_face_thumb = '')",
+                    params![thumb, clean],
+                )
+                .map_err(|e| e.to_string())?;
+                old_names_by_hash.push((h, old_person));
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+
+    if let Ok(mut g) = PENDING_CANDIDATES_CACHE.lock() {
+        let id_set: HashSet<&String> = face_ids.iter().collect();
+        for list in g.values_mut() {
+            list.retain(|c| !id_set.contains(&c.face_id));
+        }
+    }
+    let mut updated_faces_map: HashMap<String, Vec<FaceInstance>> = HashMap::new();
+    for (h, old_p) in old_names_by_hash {
+        sync_photo_people_from_faces(conn, &h, old_p.as_deref());
+        updated_faces_map.insert(h.clone(), get_faces_for_hash(conn, &h));
+    }
+    Ok(updated_faces_map)
+}
+
+// ----------------- AUTO-MATCHING -----------------
+
+// Below this nobody is named automatically, whatever the setting says: suggestions start at 50%
+pub const AUTO_MATCH_MIN_PERCENT: f32 = 60.0;
+// A round names what clears the bar; the names teach the profiles, so the next round may find more. A few
+// rounds catch nearly all of it; the next scan or change of the setting goes on from there.
+const AUTO_MATCH_ROUNDS: usize = 4;
+
+// Saved in the data folder, so the desktop app and the server keep it the same way (the server's admin page and
+// the app's Settings change it)
+const MATCHING_FILE: &str = "face-matching.json";
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct MatchingSettings {
+    // Faces whose suggestion for a person scores at least this many percent are named without asking (None: off)
+    pub auto_match: Option<f32>,
+}
+
+pub fn matching_settings(app: &dyn Host) -> MatchingSettings {
+    std::fs::read_to_string(get_app_storage_dir(app).join(MATCHING_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_matching_settings(app: &dyn Host, settings: MatchingSettings) -> Result<(), String> {
+    if let Some(percent) = settings.auto_match {
+        if !(AUTO_MATCH_MIN_PERCENT..=100.0).contains(&percent) {
+            return Err(format!("Auto-matching takes {AUTO_MATCH_MIN_PERCENT}% to 100%"));
+        }
+    }
+    let file = get_app_storage_dir(app).join(MATCHING_FILE);
+    let part = file.with_extension("json.part");
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    std::fs::write(&part, text).and_then(|_| std::fs::rename(&part, &file)).map_err(|e| format!("Can't save {}: {e}", file.display()))
+}
+
+// Auto-matching with the saved setting, when it's on (the app after a face scan, the server after its faces step)
+pub async fn auto_match_with_setting(app: SharedHost, root_folder: Option<String>) -> Result<AutoMatched, String> {
+    match matching_settings(&*app).auto_match {
+        Some(percent) => auto_match_faces(app, percent, root_folder).await,
+        None => Ok(AutoMatched::default()),
+    }
+}
+
+#[derive(Serialize, Clone, Default, Debug)]
+pub struct AutoMatched {
+    // Faces named, and per person how many
+    pub faces: usize,
+    pub people: HashMap<String, usize>,
+    // Photos whose people changed
+    pub hashes: Vec<String>,
+    // Their faces now (the app redraws them; the server sends photos-changed instead)
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub photo_faces: HashMap<String, Vec<FaceInstance>>,
+}
+
+// What auto-matching at `percent` would name now (one round: the first thing it would do)
+pub async fn count_auto_matches(app: SharedHost, percent: f32, root_folder: Option<String>) -> Result<AutoMatched, String> {
     tokio::task::spawn_blocking(move || {
-        let clean = person_name.trim().to_string();
-        if clean.is_empty() || face_ids.is_empty() {
-            return Ok(HashMap::new());
+        let conn = open_global_db(&app)?;
+        let mut out = AutoMatched::default();
+        for (person, faces) in auto_match_round(&app, &conn, percent, root_folder.as_deref())? {
+            out.faces += faces.len();
+            out.people.insert(person, faces.len());
         }
-        let mut conn = open_global_db(&app)?;
-        let mut updated_hashes = Vec::new();
-        let mut old_names_by_hash: Vec<(String, Option<String>)> = Vec::new();
-
-        {
-            let tx = conn.transaction().map_err(|e| e.to_string())?;
-            tx.execute(
-                "INSERT OR IGNORE INTO people (name) VALUES (?1)",
-                params![clean],
-            ).map_err(|e| e.to_string())?;
-            for fid in &face_ids {
-                if let Ok((h, thumb, old_person)) = tx.query_row(
-                    "SELECT hash, face_thumb, person_name FROM photo_faces WHERE face_id = ?1",
-                    params![fid],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
-                ) {
-                    tx.execute(
-                        "UPDATE photo_faces SET person_name = ?1 WHERE face_id = ?2",
-                        params![clean, fid],
-                    ).map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "DELETE FROM face_rejections WHERE face_id = ?1 AND (lower(person_name) = lower(?2) OR person_name = ?3)",
-                        params![fid, clean, IGNORED_FACE],
-                    ).map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "INSERT OR IGNORE INTO photo_people (hash, person_name) VALUES (?1, ?2)",
-                        params![h, clean],
-                    ).map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "UPDATE people SET cover_face_thumb = ?1 WHERE name = ?2 AND (cover_face_thumb IS NULL OR cover_face_thumb = '')",
-                        params![thumb, clean],
-                    ).map_err(|e| e.to_string())?;
-                    old_names_by_hash.push((h.clone(), old_person));
-                    if !updated_hashes.contains(&h) {
-                        updated_hashes.push(h);
-                    }
-                }
-            }
-            tx.commit().map_err(|e| e.to_string())?;
-        }
-
-        if let Ok(mut g) = PENDING_CANDIDATES_CACHE.lock() {
-            let id_set: std::collections::HashSet<&String> = face_ids.iter().collect();
-            for list in g.values_mut() {
-                list.retain(|c| !id_set.contains(&c.face_id));
-            }
-        }
-        let mut updated_faces_map: HashMap<String, Vec<FaceInstance>> = HashMap::new();
-        for (h, old_p) in old_names_by_hash {
-            sync_photo_people_from_faces(&conn, &h, old_p.as_deref());
-            updated_faces_map.insert(h.clone(), get_faces_for_hash(&conn, &h));
-        }
-        Ok(updated_faces_map)
+        Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// Names every face whose suggestion for a person scores at least `percent`: the same suggestions the review
+// shows (one person per face, clear of the runner-up, never one the user refused for that person)
+pub async fn auto_match_faces(app: SharedHost, percent: f32, root_folder: Option<String>) -> Result<AutoMatched, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut conn = open_global_db(&app)?;
+        let mut out = AutoMatched::default();
+        let mut photo_faces: HashMap<String, Vec<FaceInstance>> = HashMap::new();
+        for _ in 0..AUTO_MATCH_ROUNDS {
+            let round = auto_match_round(&app, &conn, percent, root_folder.as_deref())?;
+            if round.is_empty() {
+                break;
+            }
+            for (person, faces) in round {
+                photo_faces.extend(assign_faces(&mut conn, &faces, &person, Some("auto"))?);
+                out.faces += faces.len();
+                *out.people.entry(person).or_default() += faces.len();
+            }
+        }
+        // Who called says what changed: the server sends its windows photos-changed, the app reloads
+        out.hashes = photo_faces.keys().cloned().collect();
+        out.hashes.sort();
+        out.photo_faces = photo_faces;
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn auto_match_round(app: &dyn Host, conn: &Connection, percent: f32, root_folder: Option<&str>) -> Result<Vec<(String, Vec<String>)>, String> {
+    if percent < AUTO_MATCH_MIN_PERCENT {
+        return Err(format!("Auto-matching starts at {AUTO_MATCH_MIN_PERCENT}%"));
+    }
+    let mut out: Vec<(String, Vec<String>)> = every_face_suggestion(app, conn, root_folder)?
+        .into_iter()
+        .map(|(person, list)| (person, list.into_iter().filter(|c| c.similarity >= percent).map(|c| c.face_id).collect::<Vec<_>>()))
+        .filter(|(_, faces)| !faces.is_empty())
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
 // ----------------- "WHO IS THIS?": CLUSTERS OF UNKNOWN FACES -----------------
@@ -998,6 +1150,7 @@ fn make_unknown_face_clusters(app: &dyn Host, conn: &Connection, root_folder: Op
                         bbox_h: r.get(7)?,
                         current_person: None,
                         similarity: 0.0,
+                        ..Default::default()
                     })
                 },
             )
@@ -1101,6 +1254,7 @@ mod tests {
             bbox_h: 1.0,
             current_person: None,
             similarity: 0.0,
+            ..Default::default()
         }
     }
 

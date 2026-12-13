@@ -520,7 +520,7 @@ fn date_of(seconds: i64) -> String {
 }
 
 // The hour on the server's clock (TZ), for doing the night's work at night
-fn local_hour() -> Option<u32> {
+pub(crate) fn local_hour() -> Option<u32> {
     #[cfg(unix)]
     {
         let t = now() as libc::time_t;

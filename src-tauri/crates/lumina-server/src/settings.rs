@@ -23,6 +23,8 @@ pub struct Saved {
     // Some(""): no captions
     pub caption_model: Option<String>,
     pub ollama_url: Option<String>,
+    // Captions only from the first hour to the second (local time; None: as photos come in)
+    pub caption_hours: Option<(u8, u8)>,
 }
 
 // The settings in force
@@ -33,6 +35,7 @@ pub struct Live {
     pub upload_library: Option<String>,
     pub caption_model: Option<String>,
     pub ollama_url: Option<String>,
+    pub caption_hours: Option<(u8, u8)>,
     // Set by an environment variable: the admin page can't change these
     pub fixed: Vec<String>,
     #[serde(skip)]
@@ -77,6 +80,7 @@ pub fn apply(config: &mut Config) {
         upload_library: config.upload_library.clone(),
         caption_model: config.caption_model.clone(),
         ollama_url: config.ollama_url.clone(),
+        caption_hours: saved.caption_hours,
         fixed: config.from_env.clone(),
         file: Some(data_dir.join(FILE)),
     });
@@ -100,6 +104,7 @@ pub fn update(change: impl FnOnce(&mut Live) -> Result<(), String>) -> Result<Li
             upload_library: not_fixed("upload_library").then(|| next.upload_library.clone().unwrap_or_default()),
             caption_model: not_fixed("caption_model").then(|| next.caption_model.clone().unwrap_or_default()),
             ollama_url: not_fixed("ollama_url").then(|| next.ollama_url.clone().unwrap_or_default()),
+            caption_hours: next.caption_hours,
         };
         let text = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
         // Written next to it first, so a crash can't leave half a file

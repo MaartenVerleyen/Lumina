@@ -726,6 +726,11 @@ commands! {
     Admin blocking admin_save_settings(upload_library: Option<String>, caption_model: Option<String>, ollama_url: Option<String>) |host, scope|
         admin_settings::save_settings(&host, upload_library, caption_model, ollama_url);
     Admin blocking admin_list_folders(path: Option<String>) |host, scope| { let _ = host; admin_settings::list_folders(path) };
+    // Auto-matching faces and the caption hours: both values each time (None: off / as photos come in)
+    Admin blocking admin_save_schedule(face_auto_match: Option<f32>, caption_hours: Option<(u8, u8)>) |host, scope|
+        admin_settings::save_schedule(&host, face_auto_match, caption_hours);
+    // How many faces auto-matching at this percentage would name now, per person
+    Admin async admin_count_auto_matches(percent: f32) |host, scope| face_review::count_auto_matches(host, percent, None).await;
     Admin blocking admin_create_user(name: String, role: String, password: String) |host, scope| {
         let conn = db::open_global_db(&*host)?;
         let role = Role::parse(&role)?;

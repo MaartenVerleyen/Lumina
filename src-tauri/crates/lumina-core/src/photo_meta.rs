@@ -303,7 +303,7 @@ fn place_faces(tx: &rusqlite::Transaction, hash: &str, faces: &[NamedFace]) -> R
             continue;
         }
         let name = name_photo(tx, hash, name)?;
-        tx.execute("UPDATE photo_faces SET person_name = ?1 WHERE face_id = ?2", [name.as_str(), id.as_str()]).map_err(|e| e.to_string())?;
+        face_review::name_face(tx, id, &name, None).map_err(|e| e.to_string())?;
         tx.execute(
             "UPDATE people SET cover_face_thumb = (SELECT face_thumb FROM photo_faces WHERE face_id = ?1)
              WHERE name = ?2 AND COALESCE(cover_face_thumb, '') = ''",

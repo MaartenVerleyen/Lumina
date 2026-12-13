@@ -166,7 +166,21 @@ export default function PhoneApp() {
   // The viewer, with its details over it or not
   const details = top?.kind === "details";
   const viewer = details ? stack[stack.length - 2] : top;
-  const viewerIndex = viewer?.kind === "viewer" ? photos.findIndex((p) => p.hash === viewer.hash) : -1;
+  // A photo opened from checking faces is shown alone: it needn't be in the grid under the review
+  const viewerPhotos = useMemo(
+    () => (viewer?.kind === "viewer" && viewer.alone ? lib.photos.filter((p) => p.hash === viewer.hash) : photos),
+    [viewer, lib.photos, photos]
+  );
+  const viewerIndex = viewer?.kind === "viewer" ? viewerPhotos.findIndex((p) => p.hash === viewer.hash) : -1;
+  // The review stays open under a photo opened from it, with its cards where they were
+  let reviewAt = stack.length - 1;
+  while (reviewAt >= 0 && (stack[reviewAt].kind === "viewer" || stack[reviewAt].kind === "details")) reviewAt--;
+  const review = reviewAt >= 0 && stack[reviewAt].kind === "review" ? stack[reviewAt] : null;
+  const openFromReview = (hash: string) => {
+    if (!lib.photos.some((p) => p.hash === hash)) return false;
+    push({ kind: "viewer", hash, alone: true });
+    return true;
+  };
   const openViewer = (index: number) => push({ kind: "viewer", hash: photos[index].hash });
   // The viewer's "Show in its folder": the phone's folder that holds this photo
   const showFolderOf = async (photo: PhotoItem) => {
@@ -354,9 +368,9 @@ export default function PhoneApp() {
 
       {viewerIndex >= 0 && (
         <PhoneViewer
-          photos={photos}
+          photos={viewerPhotos}
           index={viewerIndex}
-          onIndex={(i) => photos[i] && !details && screens.replaceTop({ kind: "viewer", hash: photos[i].hash })}
+          onIndex={(i) => viewerPhotos[i] && !details && screens.replaceTop({ kind: "viewer", hash: viewerPhotos[i].hash })}
           onClose={back}
           info={details}
           onInfo={(open) => {
@@ -372,7 +386,7 @@ export default function PhoneApp() {
           }}
         />
       )}
-      {top?.kind === "review" && <ReviewPerson lib={lib} name={top.name} onBack={back} />}
+      {review?.kind === "review" && <ReviewPerson lib={lib} name={review.name} onBack={back} onOpenPhoto={openFromReview} />}
       {top?.kind === "groups" && <UnnamedGroups lib={lib} onBack={back} />}
       {top?.kind === "backup" && <BackupScreen onBack={back} onRemoved={() => void refresh()} />}
       {top?.kind === "settings" && <SettingsScreen onBack={back} />}

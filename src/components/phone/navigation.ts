@@ -19,7 +19,8 @@ export type Screen =
   // Another tab than Photos (always at the bottom of the stack, so back goes to Photos from it)
   | { kind: "tab"; tab: Tab }
   | { kind: "grid"; title: string; scope: Scope }
-  | { kind: "viewer"; hash: string }
+  // `alone`: opened from checking faces, the one photo without the grid's around it
+  | { kind: "viewer"; hash: string; alone?: boolean }
   // The details of the photo in the viewer under it
   | { kind: "details" }
   | { kind: "map" }

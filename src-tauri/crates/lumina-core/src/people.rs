@@ -101,7 +101,7 @@ pub fn remove_person_from_photo(app: SharedHost, hash: String, name: String) -> 
     )
     .map_err(|e| e.to_string())?;
     let _ = conn.execute(
-        "UPDATE photo_faces SET person_name = NULL WHERE hash = ?1 AND person_name = ?2",
+        "UPDATE photo_faces SET person_name = NULL, matched_at = NULL, matched_by = NULL WHERE hash = ?1 AND person_name = ?2",
         params![hash, name],
     );
 

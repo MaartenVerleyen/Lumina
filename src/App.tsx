@@ -421,6 +421,7 @@ export default function App() {
 
   // Left/right (and the Loupe): previous/next photo in the list
   const navigateByOffset = (offset: number, extendSelection: boolean) => {
+    if (reviewPhoto) return;
     if (lib.visiblePhotos.length === 0) return;
     const cur = activeIndex();
     const next = cur === -1 ? 0 : Math.max(0, Math.min(lib.visiblePhotos.length - 1, cur + offset));
@@ -444,6 +445,11 @@ export default function App() {
 
   // People tab: the person whose profile picture is being chosen
   const [coverPickerPerson, setCoverPickerPerson] = useState<string | null>(null);
+  // A photo opened from the face review: the Loupe shows it alone, on top of the review, and Esc goes back to it
+  const [reviewPhoto, setReviewPhoto] = useState<string | null>(null);
+  useEffect(() => {
+    if (!lib.isLoupeOpen) setReviewPhoto(null);
+  }, [lib.isLoupeOpen]);
 
   // Dialogs that sit on top of the grid: while one is open, grid shortcuts must not touch photos behind it.
   // (The Loupe is deliberately not here: triaging inside the Loupe is the point of it.)
@@ -465,7 +471,7 @@ export default function App() {
     lib.isShortcutsModalOpen ||
     Boolean(lib.aiBatchReport) ||
     isNewFolderModalOpen ||
-    Boolean(lib.faceReviewPerson) ||
+    (Boolean(lib.faceReviewPerson) && !lib.isLoupeOpen) ||
     coverPickerPerson !== null ||
     Boolean(lib.isScanningFolder || lib.scanProgress || lib.ollamaPullProgress);
   // Collections shows no photo grid: grid shortcuts (P, X, 1-5 ...) must not act on a hidden selection
@@ -1358,6 +1364,13 @@ export default function App() {
         onRenamePerson={lib.handleRenamePerson}
         onSetPersonHidden={lib.handleSetPersonHidden}
         onSetPersonStarred={lib.handleSetPersonStarred}
+        onOpenPhoto={(hash) => {
+          if (!lib.photos.some((p) => p.hash === hash)) return false;
+          setReviewPhoto(hash);
+          lib.setActiveHash(hash);
+          lib.setIsLoupeOpen(true);
+          return true;
+        }}
         onShowPhotos={(person) => {
           lib.setFaceReviewPerson(null);
           lib.setPeopleFilter({ person });
@@ -1385,7 +1398,7 @@ export default function App() {
         isOpen={lib.isLoupeOpen}
         onClose={() => lib.setIsLoupeOpen(false)}
         activePhoto={lib.activePhoto}
-        visiblePhotos={lib.visiblePhotos}
+        visiblePhotos={reviewPhoto && lib.activePhoto ? [lib.activePhoto] : lib.visiblePhotos}
         setActiveHash={lib.setActiveHash}
         setSelectedHashes={lib.setSelectedHashes}
         autoAdvance={lib.autoAdvance}

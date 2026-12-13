@@ -3525,3 +3525,96 @@ fn timing_of_a_large_library() {
     drop(rt);
     let _ = fs::remove_dir_all(&base);
 }
+
+// Auto-matching names the faces whose suggestion clears the percentage, notes that it did and when, and leaves
+// the rest for the review; a name given by hand has a date and no "auto"; Confirmed scores each face against
+// the person's other faces
+#[test]
+fn auto_matching_names_what_clears_the_bar_and_notes_when() {
+    let base = std::env::temp_dir().join(format!("lumina_auto_match_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let host: SharedHost = Arc::new(DirHost(base.clone()));
+    let conn = open_global_db(&*host).unwrap();
+    // A face near axis `main`, nudged along `side`; ids are this test's own (the vectors cache is shared)
+    let vector = |main: usize, side: usize, by: f32| {
+        let mut v = vec![0.0f32; 512];
+        v[main] = 1.0;
+        v[side] = by;
+        let n = (1.0 + by * by).sqrt();
+        v.iter().map(|x| x / n).collect::<Vec<f32>>()
+    };
+    let faces = [
+        ("am_a1", "Anna", vector(0, 5, 0.1)),
+        ("am_a2", "Anna", vector(0, 6, 0.1)),
+        ("am_b1", "Bob", vector(1, 9, 0.1)),
+        ("am_b2", "Bob", vector(1, 11, 0.1)),
+        ("am_c1", "", vector(0, 7, 0.1)),
+        ("am_c2", "", vector(0, 8, 0.8)),
+        ("am_c3", "", vector(1, 10, 0.1)),
+    ];
+    for (i, (id, name, v)) in faces.iter().enumerate() {
+        let hash = format!("am_photo{i}");
+        conn.execute("INSERT INTO photos (hash, current_path, captured_at) VALUES (?1, ?2, '2024-05-0' || ?3)", params![hash, format!("/am/{hash}.jpg"), i + 1]).unwrap();
+        conn.execute(
+            "INSERT INTO photo_faces (face_id, hash, bbox_x, bbox_y, bbox_w, bbox_h, person_name, face_thumb, embedding, embedding_blob, engine)
+             VALUES (?1, ?2, 0, 0, 1, 1, NULLIF(?3, ''), '', '[]', ?4, ?5)",
+            params![id, hash, name, crate::face_engine::embedding_to_blob(v), FACE_ENGINE_V2],
+        )
+        .unwrap();
+        if !name.is_empty() {
+            conn.execute("INSERT OR IGNORE INTO photo_people (hash, person_name) VALUES (?1, ?2)", params![hash, name]).unwrap();
+        }
+        FACE_EMBEDDING_CACHE.lock().unwrap().insert(id.to_string(), v.clone());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let named = |id: &str| -> (Option<String>, Option<i64>, Option<String>) {
+        conn.query_row("SELECT person_name, matched_at, matched_by FROM photo_faces WHERE face_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    };
+
+    let at_90 = rt.block_on(face_review::count_auto_matches(host.clone(), 90.0, None)).unwrap();
+    assert_eq!((at_90.faces, at_90.people.get("Anna"), at_90.people.get("Bob")), (2, Some(&1), Some(&1)));
+    assert_eq!(rt.block_on(face_review::count_auto_matches(host.clone(), 70.0, None)).unwrap().faces, 3);
+    assert!(rt.block_on(face_review::count_auto_matches(host.clone(), 50.0, None)).is_err(), "too low to name without asking");
+
+    let matched = rt.block_on(face_review::auto_match_faces(host.clone(), 90.0, None)).unwrap();
+    assert_eq!(matched.faces, 2);
+    assert_eq!(matched.hashes, vec!["am_photo4".to_string(), "am_photo6".to_string()]);
+    let (name, at, by) = named("am_c1");
+    assert_eq!((name.as_deref(), at.is_some(), by.as_deref()), (Some("Anna"), true, Some("auto")));
+    assert_eq!(named("am_c3").0.as_deref(), Some("Bob"));
+    assert_eq!(named("am_c2"), (None, None, None), "below the bar: left for the review");
+
+    // By hand: dated, not "auto"; named again the same, it keeps its date; unnamed, both go
+    rt.block_on(face_review::assign_faces_to_person_batch(host.clone(), vec!["am_c2".into()], "Anna".into())).unwrap();
+    let (name, at, by) = named("am_c2");
+    assert_eq!((name.as_deref(), at.is_some(), by), (Some("Anna"), true, None));
+    conn.execute("UPDATE photo_faces SET matched_at = 1 WHERE face_id = 'am_c1'", []).unwrap();
+    rt.block_on(face_review::assign_faces_to_person_batch(host.clone(), vec!["am_c1".into()], "anna".into())).unwrap();
+    assert_eq!(named("am_c1").1, Some(1), "the same name again keeps its date");
+    rt.block_on(face_review::unassign_faces_batch(host.clone(), vec!["am_c1".into()], "Anna".into())).unwrap();
+    assert_eq!(named("am_c1"), (None, None, None));
+
+    // Confirmed: each face scored against the others, the close ones above the far one, none a perfect 100
+    let confirmed = rt.block_on(face_review::get_confirmed_faces_for_person(host.clone(), "Anna".into())).unwrap();
+    let score = |id: &str| confirmed.iter().find(|c| c.face_id == id).unwrap().similarity;
+    assert_eq!(confirmed.len(), 3);
+    assert!(score("am_a1") > score("am_c2") && score("am_a1") < 100.0, "{confirmed:?}", confirmed = confirmed.iter().map(|c| (c.face_id.clone(), c.similarity)).collect::<Vec<_>>());
+    assert_eq!(confirmed.iter().find(|c| c.face_id == "am_a1").unwrap().captured_at, "2024-05-01");
+
+    // The setting: off by default, kept in the data folder, and never below the floor
+    assert_eq!(face_review::matching_settings(&*host).auto_match, None);
+    face_review::save_matching_settings(&*host, face_review::MatchingSettings { auto_match: Some(85.0) }).unwrap();
+    assert_eq!(face_review::matching_settings(&*host).auto_match, Some(85.0));
+    assert!(face_review::save_matching_settings(&*host, face_review::MatchingSettings { auto_match: Some(40.0) }).is_err());
+
+    {
+        let mut cache = FACE_EMBEDDING_CACHE.lock().unwrap();
+        for (id, _, _) in &faces {
+            cache.remove(*id);
+        }
+    }
+    drop(conn);
+    drop(rt);
+    let _ = fs::remove_dir_all(&base);
+}

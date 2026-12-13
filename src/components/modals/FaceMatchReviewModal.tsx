@@ -1,6 +1,6 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import UnknownFaceClusters from "./UnknownFaceClusters";
-import SpotlightPhoto from "./SpotlightPhoto";
+import SpotlightPhoto, { isVideoFace } from "./SpotlightPhoto";
 import { call, mediaUrl } from "../../api";
 import { confirmDialog, isConfirmOpen } from "../../confirm";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
@@ -15,6 +15,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   LayoutGrid,
   Loader2,
   RefreshCw,
@@ -30,8 +31,14 @@ import {
   X,
 } from "lucide-react";
 import { plural } from "../../utils/plural";
+import { type ConfirmedSort, isConfirmedSort, shortDate, sortConfirmed } from "../../utils/confirmedFaces";
+
+const CONFIRMED_SORT_KEY = "lumina_confirmed_sort";
 
 interface FaceMatchReviewModalProps {
+  // Opens the photo in the library (the Loupe, on top of the review): answers false when the open library doesn't
+  // have it
+  onOpenPhoto?: (hash: string) => boolean;
   // "Show photos" for the active person: filter the photo grid to them
   onShowPhotos?: (person: string) => void;
   onRenamePerson?: (oldName: string, newName: string) => Promise<string | null>;
@@ -63,6 +70,7 @@ interface HistoryStep {
 }
 
 export default function FaceMatchReviewModal({
+  onOpenPhoto,
   onShowPhotos,
   onRenamePerson,
   onSetPersonHidden,
@@ -92,6 +100,30 @@ export default function FaceMatchReviewModal({
   const [view, setView] = useState<"person" | "unknown">("person");
   const [candidates, setCandidates] = useState<SimilarFaceCandidate[]>([]);
   const [confirmedFaces, setConfirmedFaces] = useState<SimilarFaceCandidate[]>([]);
+  // How Confirmed is sorted (remembered on this device), and whether it shows only what auto-matching named
+  const [confirmedSort, setConfirmedSort] = useState<ConfirmedSort>(() => {
+    try {
+      const saved = localStorage.getItem(CONFIRMED_SORT_KEY);
+      return isConfirmedSort(saved) ? saved : "photo";
+    } catch {
+      return "photo";
+    }
+  });
+  const [autoOnly, setAutoOnly] = useState(false);
+  const shownConfirmed = useMemo(() => sortConfirmed(confirmedFaces, confirmedSort, autoOnly), [confirmedFaces, confirmedSort, autoOnly]);
+  const pickConfirmedSort = (sort: ConfirmedSort) => {
+    setConfirmedSort(sort);
+    try {
+      localStorage.setItem(CONFIRMED_SORT_KEY, sort);
+    } catch {
+      // Remembering it is only a convenience
+    }
+  };
+  const [openNote, setOpenNote] = useState("");
+  const openPhoto = (cand: SimilarFaceCandidate) => {
+    if (!onOpenPhoto) return;
+    setOpenNote(onOpenPhoto(cand.hash) ? "" : `${cand.photo_name} isn't in the library that's open: open its library to see it there.`);
+  };
   const [deniedFaces, setDeniedFaces] = useState<SimilarFaceCandidate[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -587,7 +619,7 @@ export default function FaceMatchReviewModal({
     statusTab === "pending"
       ? candidates
       : statusTab === "confirmed"
-      ? confirmedFaces
+      ? shownConfirmed
       : deniedFaces;
 
   const currentSpotlight = candidates[spotlightIndex] || null;
@@ -960,7 +992,8 @@ export default function FaceMatchReviewModal({
                   )}
                   {statusTab === "confirmed" && (
                     <>
-                      · {plural(confirmedFaces.length, "face")} confirmed
+                      · {autoOnly ? `${shownConfirmed.length} of ` : ""}
+                      {plural(confirmedFaces.length, "face")} confirmed
                     </>
                   )}
                   {statusTab === "denied" && (
@@ -982,6 +1015,28 @@ export default function FaceMatchReviewModal({
                     <RefreshCw className="w-3 h-3" />
                     <span>Look for suggestions again</span>
                   </button>
+                )}
+                {statusTab === "confirmed" && confirmedFaces.length > 1 && (
+                  <>
+                    <label className="flex items-center gap-1.5 text-zinc-400">
+                      <span>Sort by</span>
+                      <select
+                        value={confirmedSort}
+                        onChange={(e) => pickConfirmedSort(e.target.value as ConfirmedSort)}
+                        className="px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-200 text-[11px]"
+                      >
+                        <option value="photo">Photo date</option>
+                        <option value="named">Date matched</option>
+                        <option value="match">Match, lowest first</option>
+                      </select>
+                    </label>
+                    {confirmedFaces.some((c) => c.matched_by === "auto") && (
+                      <label className="flex items-center gap-1.5 text-zinc-400 cursor-pointer" title="Only the faces auto-matching named">
+                        <input type="checkbox" checked={autoOnly} onChange={(e) => setAutoOnly(e.target.checked)} />
+                        <span>Auto-matched only</span>
+                      </label>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1105,6 +1160,14 @@ export default function FaceMatchReviewModal({
                   className="text-red-300 hover:text-white"
                   aria-label="Dismiss error"
                 >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            {openNote && (
+              <div role="status" className="mx-6 mt-3 px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-700 text-zinc-300 text-xs flex items-start gap-2">
+                <span className="flex-1">{openNote}</span>
+                <button onClick={() => setOpenNote("")} className="text-zinc-400 hover:text-white" aria-label="Dismiss">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1285,9 +1348,29 @@ export default function FaceMatchReviewModal({
                             </span>
                           )}
                           {statusTab === "confirmed" && (
-                            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-emerald-950/90 text-emerald-300 border border-emerald-500/40 backdrop-blur-md">
-                              ✓ Confirmed {activePerson}
+                            <span
+                              className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold backdrop-blur-md border ${
+                                cand.similarity >= strongMatchPercent
+                                  ? "bg-emerald-950/90 text-emerald-300 border-emerald-500/40"
+                                  : "bg-amber-950/90 text-amber-300 border-amber-500/40"
+                              }`}
+                              title="How well this face matches the person's other faces"
+                            >
+                              {cand.matched_by === "auto" ? "Auto" : "✓"} · {cand.similarity}%
                             </span>
+                          )}
+                          {onOpenPhoto && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openPhoto(cand);
+                              }}
+                              className={`absolute ${statusTab === "pending" ? "top-10" : "top-2.5"} right-2.5 px-2.5 py-1 rounded-md bg-black/80 hover:bg-zinc-700 text-zinc-200 hover:text-white text-[11px] font-semibold opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition backdrop-blur shadow flex items-center gap-1`}
+                              title={isVideoFace(cand) ? "Play the video in the library" : "Open the photo in the library, with all its details"}
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              {isVideoFace(cand) ? "Play" : "Open"}
+                            </button>
                           )}
                           {statusTab === "denied" && (
                             <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-red-950/90 text-red-300 border border-red-500/40 backdrop-blur-md">
@@ -1319,11 +1402,19 @@ export default function FaceMatchReviewModal({
                           style={{ height: "78px" }}
                           className="px-3 py-2 flex flex-col justify-between bg-raised shrink-0"
                         >
-                          <span
-                            className="text-xs text-zinc-200 font-medium truncate"
-                            title={cand.photo_name}
-                          >
-                            {cand.photo_name}
+                          <span className="flex items-baseline gap-2 min-w-0">
+                            <span className="text-xs text-zinc-200 font-medium truncate" title={cand.photo_name}>
+                              {cand.photo_name}
+                            </span>
+                            {statusTab === "confirmed" && cand.matched_at && (
+                              <span
+                                className="ml-auto shrink-0 text-[10.5px] text-zinc-500"
+                                title={`Named ${new Date(cand.matched_at * 1000).toLocaleString()}${cand.matched_by === "auto" ? " by auto-matching" : ""}`}
+                              >
+                                {cand.matched_by === "auto" ? "auto " : ""}
+                                {shortDate(cand.matched_at)}
+                              </span>
+                            )}
                           </span>
 
                           {statusTab === "pending" && (
@@ -1472,6 +1563,16 @@ export default function FaceMatchReviewModal({
                         >
                           Photo: {currentSpotlight.photo_name}
                         </div>
+                        {onOpenPhoto && (
+                          <button
+                            onClick={() => openPhoto(currentSpotlight)}
+                            className="mt-2 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white text-[11px] font-medium inline-flex items-center gap-1.5"
+                            title="In the library, with all its details; Esc comes back here"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            {isVideoFace(currentSpotlight) ? "Play the video in the library" : "Open in the library"}
+                          </button>
+                        )}
                       </div>
                     </div>
 

@@ -38,7 +38,18 @@ function useRefreshOnLeave(lib: LibraryState) {
   useEffect(() => () => void refresh.current(), []);
 }
 
-export function ReviewPerson({ lib, name, onBack }: { lib: LibraryState; name: string; onBack: () => void }) {
+export function ReviewPerson({
+  lib,
+  name,
+  onBack,
+  onOpenPhoto,
+}: {
+  lib: LibraryState;
+  name: string;
+  onBack: () => void;
+  // The photo in the library's viewer, over the review; false when it isn't in the open library
+  onOpenPhoto?: (hash: string) => boolean;
+}) {
   const [candidates, setCandidates] = useState<SimilarFaceCandidate[] | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -144,7 +155,7 @@ export function ReviewPerson({ lib, name, onBack }: { lib: LibraryState; name: s
     cardsShown.current = true;
     return (
       <Page title={`Is this ${name}?`} onBack={onBack} action={modeButton} fill>
-        <FaceCards lib={lib} name={name} candidates={candidates} setCandidates={setCandidates} likely={LIKELY} onFinished={onBack} />
+        <FaceCards lib={lib} name={name} candidates={candidates} setCandidates={setCandidates} likely={LIKELY} onFinished={onBack} onOpenPhoto={onOpenPhoto} />
       </Page>
     );
   }

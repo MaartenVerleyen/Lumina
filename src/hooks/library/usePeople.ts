@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { timedAsync } from "../../api/timings";
 import { useAccess } from "../../components/auth/ServerGate";
 import { ALL_PHOTOS, ALL_PHOTOS_LOADED, allPhotosSources, call, callLocal, isOwnChange, localJobRoots, openLibraryIsAll, RECONNECTED, subscribe } from "../../api";
-import { PhotoItem, PersonItem, FaceScanProgress, FaceMatchEvent, FaceInstance, FaceModelDownloadProgress, FaceQualityProgress } from "../../types/lumina";
+import { AutoMatched, PhotoItem, PersonItem, FaceScanProgress, FaceMatchEvent, FaceInstance, FaceModelDownloadProgress, FaceQualityProgress } from "../../types/lumina";
 import { diskPathOf } from "../../utils/rawPairs";
 import { isLiveClip, isVideo } from "../../utils/media";
 
@@ -207,34 +207,33 @@ export function usePeople(core: LibraryCore, filters: FilterState) {
     };
   }, [addLog]);
 
+  // Photos' faces as the engine has them now; their people follow from the names (and `peopleMap`'s extras)
+  const applyFaces = (facesMap: Record<string, FaceInstance[]>, peopleMap: Record<string, string[]> = {}) =>
+    setPhotos((prev) =>
+      prev.map((p) => {
+        if (!(p.hash in facesMap)) return p;
+        const updatedFaces = facesMap[p.hash] || [];
+        const extraPeople = peopleMap[p.hash] || [];
+        const confirmedNames = new Set(
+          updatedFaces
+            .map((f) => f.person_name?.trim())
+            .filter((n): n is string => Boolean(n))
+        );
+        const mergedPeople = Array.from(
+          new Set([...confirmedNames, ...extraPeople])
+        ).sort();
+        return {
+          ...p,
+          faces: updatedFaces,
+          people: mergedPeople,
+        };
+      })
+    );
+
   useEffect(() => {
     const unlisten = subscribe<FaceScanProgress>("face-scan-progress", (event) => {
       const prog = event.payload;
-
-      if (prog.batch_faces && Object.keys(prog.batch_faces).length > 0) {
-        const facesMap = prog.batch_faces;
-        const peopleMap = prog.batch_people || {};
-        setPhotos((prev) =>
-          prev.map((p) => {
-            if (!(p.hash in facesMap)) return p;
-            const updatedFaces = facesMap[p.hash] || [];
-            const extraPeople = peopleMap[p.hash] || [];
-            const confirmedNames = new Set(
-              updatedFaces
-                .map((f) => f.person_name?.trim())
-                .filter((n): n is string => Boolean(n))
-            );
-            const mergedPeople = Array.from(
-              new Set([...confirmedNames, ...extraPeople])
-            ).sort();
-            return {
-              ...p,
-              faces: updatedFaces,
-              people: mergedPeople,
-            };
-          })
-        );
-      }
+      if (prog.batch_faces && Object.keys(prog.batch_faces).length > 0) applyFaces(prog.batch_faces, prog.batch_people || {});
 
       if (prog.done) {
         setFaceScanProgress(null);
@@ -253,12 +252,29 @@ export function usePeople(core: LibraryCore, filters: FilterState) {
         }
         // A server's own scan (after an upload, say) isn't one this window started: no notice for it
         const ours = !event.server && localJobRoots().length > 0;
-        refreshPeople(folder, false).then(() => {
-          if (!ours) return;
-          setAutoMatchNotice(
-            `Face scan done: ${plural(prog.faces_found, "face")} found`
-          );
-        });
+        // This PC's faces that clear the auto-match setting (Settings → Faces) get their names first; a server
+        // does the same after its own scans
+        const autoMatched = ours && !prog.cancelled
+          ? callLocal<AutoMatched>("auto_match_with_setting", { rootFolder: null }).catch((e) => {
+              addLog("FACE", "Auto-matching failed", String(e));
+              return null;
+            })
+          : Promise.resolve(null);
+        autoMatched
+          .then((matched) => {
+            if (matched && matched.faces > 0) {
+              applyFaces(matched.photo_faces ?? {});
+              addLog("FACE", `Auto-matched ${plural(matched.faces, "face")}`, Object.entries(matched.people).map(([name, n]) => `${name} ${n}`).join(", "));
+            }
+            return refreshPeople(folder, false).then(() => matched);
+          })
+          .then((matched) => {
+            if (!ours) return;
+            setAutoMatchNotice(
+              `Face scan done: ${plural(prog.faces_found, "face")} found` +
+                (matched && matched.faces > 0 ? `, ${plural(matched.faces, "face")} named by auto-matching` : "")
+            );
+          });
       } else {
         setFaceScanProgress(prog);
       }
@@ -709,5 +725,6 @@ export function usePeople(core: LibraryCore, filters: FilterState) {
     handleSetPersonHidden,
     handleSetPersonStarred,
     handleSetPersonCover,
+    applyFaces,
   };
 }

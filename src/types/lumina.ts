@@ -411,6 +411,20 @@ export interface SimilarFaceCandidate {
   bbox_h: number;
   current_person?: string | null;
   similarity: number;
+  // Confirmed faces: when the name was given (unix seconds; none for names given before 6.4), "auto" when
+  // auto-matching gave it, and the photo's date
+  matched_at?: number;
+  matched_by?: string;
+  captured_at?: string;
+}
+
+// What auto-matching named (or, counted, would name): faces in all, per person, and the photos it changed with
+// their faces now (from this PC's engine only)
+export interface AutoMatched {
+  faces: number;
+  people: Record<string, number>;
+  hashes: string[];
+  photo_faces?: Record<string, FaceInstance[]>;
 }
 
 // Smart search (CLIP)

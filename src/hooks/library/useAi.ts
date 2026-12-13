@@ -1,4 +1,3 @@
-import { platform } from "../../api/platform";
 import { useState, useEffect, useRef } from "react";
 import { call, subscribe } from "../../api";
 import { confirmDialog } from "../../confirm";
@@ -48,7 +47,7 @@ export function useAi(core: LibraryCore) {
     };
   }, [addLog]);
 
-  // Poll Ollama status every 10s & only trigger React state update if status actually changed!
+  // Polls Ollama's status, and updates React state only when the status actually changed
   useEffect(() => {
     let mounted = true;
     async function checkStatus() {
@@ -82,8 +81,11 @@ export function useAi(core: LibraryCore) {
       }
     }
     checkStatus();
-    // On a server each check is a request: once a minute is enough there
-    const interval = setInterval(checkStatus, platform.localFiles ? 10000 : 60000);
+    // Once a minute, and not while the window is hidden: the AI menu and Settings ask again when they open, so
+    // this only keeps the menu's dot honest
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "hidden") checkStatus();
+    }, 60000);
     return () => {
       mounted = false;
       clearInterval(interval);

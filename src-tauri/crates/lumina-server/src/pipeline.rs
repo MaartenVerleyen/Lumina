@@ -2,6 +2,7 @@
 // the other: index the files, thumbnails and video frames, faces, eyes and focus, smart search, and
 // captions when a caption model is configured. Every step only does what is still missing.
 use crate::host::ServerHost;
+use crate::settings;
 use lumina_core::host::{Host, SharedHost};
 use lumina_core::types::PhotoItem;
 use lumina_core::{ai, clip, db, face_engine, face_ort, face_quality, face_review, face_scan, photo_meta, scan, thumbs};
@@ -46,6 +47,10 @@ pub enum Job {
     Faces(String),
     SmartSearch(String),
     Captions(String),
+    // Queued when the caption hours start: skipped when its turn comes after they ended
+    NightCaptions(String),
+    // Name the faces that clear the auto-match setting (queued when an admin changes it)
+    AutoMatch,
 }
 
 impl Job {
@@ -65,6 +70,8 @@ impl Job {
             Job::Faces(r) => format!("Face scan of {r}"),
             Job::SmartSearch(r) => format!("Smart search index of {r}"),
             Job::Captions(r) => format!("Captions for {r}"),
+            Job::NightCaptions(r) => format!("Captions for {r} (caption hours)"),
+            Job::AutoMatch => "Auto-matching faces".to_string(),
         }
     }
 }
@@ -148,6 +155,12 @@ impl Pipeline {
                 let photos = scan::list_library(self.shared(), root.clone()).await?;
                 self.captions(root, &photos).await
             }
+            Job::NightCaptions(root) if captions_allowed_now() => {
+                let photos = scan::list_library(self.shared(), root.clone()).await?;
+                self.captions(root, &photos).await
+            }
+            Job::NightCaptions(_) => Ok(()),
+            Job::AutoMatch => self.auto_match().await,
         };
         jobs.finished();
         result
@@ -189,9 +202,26 @@ impl Pipeline {
         self.make_room_for_onnx().await;
         self.faces(root, &photos).await?;
         self.backed_up_names().await?;
+        self.auto_match().await?;
         self.smart_search(root).await?;
-        if self.caption_model().is_some() {
+        // With caption hours set, the photos that came in wait for the night (keep_caption_hours)
+        if self.caption_model().is_some() && captions_allowed_now() {
             self.captions(root, &photos).await?;
+        }
+        Ok(())
+    }
+
+    // Faces that clear the auto-match setting get their names (every library: the setting is the server's)
+    pub async fn auto_match(&self) -> Result<(), String> {
+        let Some(percent) = face_review::matching_settings(&*self.host).auto_match else {
+            return Ok(());
+        };
+        let matched = face_review::auto_match_faces(self.shared(), percent, None).await?;
+        if matched.faces > 0 {
+            let people: Vec<String> = matched.people.iter().map(|(name, n)| format!("{name} {n}")).collect();
+            println!("[faces] auto-matched {} faces at {percent}%: {}", matched.faces, people.join(", "));
+            self.host.emit_value("photos-changed", serde_json::json!({ "hashes": matched.hashes, "by": "server", "origin": "" }));
+            self.host.emit_value("people-changed", serde_json::json!({ "by": "server", "origin": "" }));
         }
         Ok(())
     }
@@ -273,5 +303,79 @@ impl Pipeline {
             println!("[library] {} captions failed, first: {}", summary.failures.len(), summary.failures[0].error);
         }
         Ok(())
+    }
+}
+
+// ----------------- CAPTION HOURS -----------------
+// The caption model fills most of the GPU for as long as it runs. With caption hours set (the admin page),
+// photos that come in get their faces and smart search at once and their captions in the next window: the
+// window's start queues captions for every library, and its end stops a batch still running and unloads the
+// model, so the GPU is free for other work by day. Captions asked for on the admin page run at any hour.
+
+fn in_window(hour: u32, (start, end): (u8, u8)) -> bool {
+    let (start, end) = (start as u32, end as u32);
+    match start.cmp(&end) {
+        std::cmp::Ordering::Less => (start..end).contains(&hour),
+        // Over midnight, as 22 to 6
+        std::cmp::Ordering::Greater => hour >= start || hour < end,
+        std::cmp::Ordering::Equal => true,
+    }
+}
+
+pub fn captions_allowed_now() -> bool {
+    match (settings::live().caption_hours, crate::disks::local_hour()) {
+        (Some(hours), Some(hour)) => in_window(hour, hours),
+        _ => true,
+    }
+}
+
+pub fn keep_caption_hours(host: Arc<ServerHost>) {
+    tokio::spawn(async move {
+        let mut was_open = captions_allowed_now();
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let open = captions_allowed_now();
+            if open == was_open {
+                continue;
+            }
+            was_open = open;
+            if settings::live().caption_hours.is_none() || host.jobs.caption_model.lock().unwrap().is_none() {
+                continue;
+            }
+            if open {
+                println!("[library] caption hours: captions for what came in");
+                let roots: Vec<String> = match db::open_global_db(&*host).and_then(|c| lumina_core::libraries::list(&c)) {
+                    Ok(all) => settings::served(all).into_iter().map(|l| l.root).collect(),
+                    Err(e) => {
+                        eprintln!("[library] caption hours: {e}");
+                        continue;
+                    }
+                };
+                for root in roots {
+                    let _ = host.jobs.queue(Job::NightCaptions(root));
+                }
+            } else {
+                println!("[library] caption hours are over: stopping captions and unloading the model");
+                ai::cancel_ai_analysis();
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if let Err(e) = ai::unload_loaded_models().await {
+                    eprintln!("[library] Ollama: {e}");
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_window;
+
+    #[test]
+    fn caption_hours_work_over_midnight_too() {
+        assert!(in_window(2, (2, 7)) && in_window(6, (2, 7)));
+        assert!(!in_window(7, (2, 7)) && !in_window(1, (2, 7)) && !in_window(14, (2, 7)));
+        assert!(in_window(23, (22, 6)) && in_window(0, (22, 6)) && in_window(5, (22, 6)));
+        assert!(!in_window(6, (22, 6)) && !in_window(12, (22, 6)));
+        assert!(in_window(12, (3, 3)));
     }
 }

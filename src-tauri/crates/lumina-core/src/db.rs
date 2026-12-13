@@ -127,6 +127,10 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     // Culling: eye opening and focus per face (NULL until measured)
     let _ = conn.execute("ALTER TABLE photo_faces ADD COLUMN eyes_open REAL", []);
     let _ = conn.execute("ALTER TABLE photo_faces ADD COLUMN face_sharpness REAL", []);
+    // When a face was given its name (unix seconds; NULL for names given before 6.4) and "auto" when
+    // auto-matching gave it: the face review sorts and filters confirmed faces by them
+    let _ = conn.execute("ALTER TABLE photo_faces ADD COLUMN matched_at INTEGER", []);
+    let _ = conn.execute("ALTER TABLE photo_faces ADD COLUMN matched_by TEXT", []);
     // Videos live in the same table: 'video' rows have a length (ms) and the codec named in their container
     let _ = conn.execute("ALTER TABLE photos ADD COLUMN media_type TEXT DEFAULT 'photo'", []);
     let _ = conn.execute("ALTER TABLE photos ADD COLUMN duration_ms INTEGER", []);

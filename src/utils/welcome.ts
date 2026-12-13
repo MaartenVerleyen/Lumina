@@ -14,6 +14,16 @@ export interface ReleaseNotes {
 // Newest first. Add an entry for every release that should greet updating users with "What's new".
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: "6.4.0",
+    items: [
+      { title: "Faces named for you", text: "Settings → Faces → Matching (on the server: the admin page's Settings → Faces) names every face that matches someone by at least the percentage you choose, say 85%. Lumina shows how many faces that would name before you save, and does it again after each face scan. The faces it names teach it like the ones you confirm, and you can always take a name back." },
+      { title: "Check what was confirmed", text: "The Confirmed tab of a person's face review shows how well each face matches and when it was named (and whether automatically), sorts by the photo's date, the date it was named or the match (the weakest first, where mistakes hide), and can show only the faces named automatically." },
+      { title: "A closer look at small faces", text: "In One by one, zoom into the photo with the wheel, a pinch or a double click, and drag it around; the face button zooms straight to the face. \"Open in the library\" shows the photo with all its details, and plays a video, which the review can't." },
+      { title: "Captions at night", text: "A server can write captions only in set hours, for example from 2:00 to 7:00 (admin page → Settings → Captions), so the graphics card is free during the day. Faces and smart search still run as photos come in." },
+      { title: "Fewer questions to Ollama", text: "Lumina checks whether Ollama is running once a minute instead of every 10 seconds, and not at all while its window is hidden." },
+    ],
+  },
+  {
     version: "6.3.11",
     items: [
       { title: "Disks and backups on the server", text: "The server's admin page has a new Disks and backups page: each disk's health (its own SMART checks and self-tests, temperature, damaged sectors), the free space, and when the backups last ran. When a disk shows signs of failing, a backup is late or a disk is filling up, admins see a bar at the top of the app, the tray icon on the server turns amber or red, and an email can go out. Setting it up is one command on the server (see the server's README)." },
